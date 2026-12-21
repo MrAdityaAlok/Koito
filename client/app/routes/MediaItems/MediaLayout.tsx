@@ -41,6 +41,12 @@ interface Props {
   subContent: React.ReactNode;
 }
 
+const mbzEntityPath: Record<Props["type"], string> = {
+  Artist: "artist",
+  Album: "release",
+  Track: "recording",
+};
+
 export default function MediaLayout(props: Props) {
   const [bgColor, setBgColor] = useState<string>("(--color-bg)");
   const [mergeModalOpen, setMergeModalOpen] = useState(false);
@@ -141,7 +147,7 @@ export default function MediaLayout(props: Props) {
               <Link
                 title="View on MusicBrainz"
                 target="_blank"
-                to={`https://musicbrainz.org/${props.type.toLowerCase()}/${
+                to={`https://musicbrainz.org/${mbzEntityPath[props.type]}/${
                   props.musicbrainzId
                 }`}
               >
