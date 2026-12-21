@@ -19,13 +19,25 @@ export default function DeleteModal({ open, setOpen, title, id, type }: Props) {
 
   const doDelete = () => {
     setLoading(true);
-    deleteItem(type.toLowerCase(), id).then((r) => {
-      if (r.ok) {
-        navigate(-1);
-      } else {
-        console.log(r);
-      }
-    });
+    deleteItem(type.toLowerCase(), id)
+      .then((r) => {
+        if (r.ok) {
+          setOpen(false);
+          if (window.history.state?.idx > 0) {
+            navigate(-1);
+          } else {
+            navigate("/", { replace: true });
+          }
+        } else {
+          console.log(r);
+        }
+      })
+      .catch((err) => {
+        console.log(err);
+      })
+      .finally(() => {
+        setLoading(false);
+      });
   };
 
   return (
