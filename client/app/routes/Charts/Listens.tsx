@@ -16,7 +16,7 @@ export async function clientLoader({ request }: LoaderFunctionArgs) {
     `/apis/web/v1/listens?${url.searchParams.toString()}`,
   );
   if (!res.ok) {
-    throw new Response("Failed to load top tracks", { status: 500 });
+    throw new Response("Failed to load listens", { status: 500 });
   }
 
   const listens: PaginatedResponse<Listen> = await res.json();

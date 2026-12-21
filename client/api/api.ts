@@ -67,8 +67,8 @@ async function getTopAlbums(
 
 function search(q: string): Promise<SearchResponse> {
   q = encodeURIComponent(q);
-  return fetch(`/apis/web/v1/search?q=${q}`).then(
-    (r) => r.json() as Promise<SearchResponse>,
+  return fetch(`/apis/web/v1/search?q=${q}`).then((r) =>
+    handleJson<SearchResponse>(r),
   );
 }
 
@@ -139,7 +139,7 @@ function logout(): Promise<Response> {
 }
 
 function getCfg(): Promise<Config> {
-  return fetch(`/apis/web/v1/config`).then((r) => r.json() as Promise<Config>);
+  return fetch(`/apis/web/v1/config`).then((r) => handleJson<Config>(r));
 }
 
 function submitListen(id: string, ts: Date): Promise<Response> {

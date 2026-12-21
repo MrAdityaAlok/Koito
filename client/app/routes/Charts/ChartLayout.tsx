@@ -132,15 +132,15 @@ export default function ChartLayout<T>({
   const handlePrevPage = () => setPage(currentPage - 1);
 
   const now = new Date();
+  const currentYear = now.getFullYear();
 
-  const yearLowerLimit =
-    firstActivity?.getFullYear() || now.setFullYear(now.getFullYear() - 10);
+  const yearLowerLimit = firstActivity?.getFullYear() ?? currentYear - 10;
 
   const yearOptions = Array.from(
     {
-      length: now.getFullYear() - yearLowerLimit + 1,
+      length: Math.max(1, currentYear - yearLowerLimit + 1),
     },
-    (_, i) => `${new Date().getFullYear() - i}`,
+    (_, i) => `${currentYear - i}`,
   );
   const monthOptions = Array.from({ length: 12 }, (_, i) => `${i + 1}`);
   const weekOptions = Array.from({ length: 53 }, (_, i) => `${i + 1}`);
