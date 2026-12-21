@@ -9,13 +9,31 @@ import (
 )
 
 func TestListenActivityOptsToTimes(t *testing.T) {
+	now := time.Now().In(time.UTC)
+	weekday := int(now.Weekday())
+	startOfThisWeek := time.Date(now.Year(), now.Month(), now.Day()-weekday, 0, 0, 0, 0, time.UTC)
+	endOfThisWeek := startOfThisWeek.AddDate(0, 0, 7).Add(-time.Nanosecond)
 
-	// default range
-	// opts := db.ListenActivityOpts{}
-	// t1, t2 := db.ListenActivityOptsToTimes(opts)
-	// t.Logf("%s to %s", t1, t2)
-	// assert.WithinDuration(t, bod(time.Now().Add(-11*24*time.Hour)), t1, 5*time.Second)
-	// assert.WithinDuration(t, eod(time.Now()), t2, 5*time.Second)
+	t.Run("StepWeek range 1 covers current week", func(t *testing.T) {
+		start, end := db.ListenActivityOptsToTimes(db.ListenActivityOpts{
+			Step:     db.StepWeek,
+			Range:    1,
+			Timezone: time.UTC,
+		})
+		require.Equal(t, startOfThisWeek, start)
+		require.Equal(t, endOfThisWeek, end)
+		require.True(t, start.Before(end))
+	})
+
+	t.Run("StepWeek range 4 covers 4 weeks", func(t *testing.T) {
+		start, end := db.ListenActivityOptsToTimes(db.ListenActivityOpts{
+			Step:     db.StepWeek,
+			Range:    4,
+			Timezone: time.UTC,
+		})
+		require.Equal(t, startOfThisWeek.AddDate(0, 0, -21), start)
+		require.Equal(t, endOfThisWeek, end)
+	})
 }
 
 func eod(t time.Time) time.Time {
