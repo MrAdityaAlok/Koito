@@ -16,7 +16,7 @@ Koito is a modern, themeable ListenBrainz-compatible scrobbler for self-hosters 
 It supports relaying to other compatible scrobblers, so you can try it safely without replacing your current setup.
 
 > This project is under active development and still considered "unstable", which means the main branch can be unusable at times, and some breaking changes may occur. If you don't want to replace your current scrobbler
-> with Koito quite yet, you can [set up a relay](https://koito.io/guides/scrobbler/#set-up-a-relay) from Koito to another ListenBrainz-compatible
+> with Koito quite yet, you can [set up a relay](https://github.com/MrAdityaAlok/koito/blob/main/docs/src/content/docs/guides/scrobbler.md#set-up-a-relay) from Koito to another ListenBrainz-compatible
 > scrobbler. This is what I've been doing for the entire development of this app and it hasn't failed me once. Or, you can always use something
 > like [multi-scrobbler](https://github.com/FoxxMD/multi-scrobbler).
 
@@ -40,21 +40,21 @@ You can view my public instance with my listening data at https://koito.mnrva.de
 
 ## Installation
 
-See the [installation guide](docs/src/content/docs/guides/installation.md), or, if you just want to cut to the chase, run it with Podman:
+See the [installation guide](https://github.com/MrAdityaAlok/koito/blob/main/docs/src/content/docs/guides/installation.md), or, if you just want to cut to the chase, run it with Podman:
 
 ```sh
-podman run -d --name koito -p 4110:4110 -v koito-data:/etc/koito ghcr.io/mradityaalok/koito-india-deezer:latest
+podman run -d --name koito -p 4110:4110 -v koito-data:/etc/koito ghcr.io/mradityaalok/koito:latest
 ```
 
 ## Importing Data
 
-See the [data importing guide](https://koito.io/guides/importing/) in the docs.
+See the [data importing guide](https://github.com/MrAdityaAlok/koito/blob/main/docs/src/content/docs/guides/importing.md) in the docs.
 
 Before importing, it is recommended you set up any image sources you want to have enabled. You can view the configuration options for image sources in the full list of configuration options.
 
 ## Full list of configuration options
 
-See the [configuration reference](https://koito.io/reference/configuration/) in the docs.
+See the [configuration reference](https://github.com/MrAdityaAlok/koito/blob/main/docs/src/content/docs/reference/configuration.md) in the docs.
 
 ## Contributing
 

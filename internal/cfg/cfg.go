@@ -177,7 +177,7 @@ func loadConfig(getenv func(string) string, version string) (*config, error) {
 	cfg.lastfmApiKey = getenv(LASTFM_API_KEY_ENV)
 	cfg.skipImport = parseBool(getenv(SKIP_IMPORT_ENV))
 
-	cfg.userAgent = fmt.Sprintf("Koito %s (contact@koito.io)", version)
+	cfg.userAgent = fmt.Sprintf("Koito %s (https://github.com/MrAdityaAlok/koito)", version)
 
 	if getenv(DEFAULT_USERNAME_ENV) == "" {
 		cfg.defaultUsername = "admin"

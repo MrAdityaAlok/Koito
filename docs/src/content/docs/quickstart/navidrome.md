@@ -12,7 +12,7 @@ This quickstart assumes you are using Podman with systemd Quadlet. Below is an e
 Description=Koito scrobbler
 
 [Container]
-Image=ghcr.io/mradityaalok/koito-india-deezer:latest
+Image=ghcr.io/mradityaalok/koito:latest
 ContainerName=koito
 Environment=KOITO_SUBSONIC_URL=https://navidrome.mydomain.com
 Environment=KOITO_SUBSONIC_PARAMS=u=<navidrome_username>&t=<navidrome_token>&s=<navidrome_salt>

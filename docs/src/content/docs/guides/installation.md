@@ -12,7 +12,7 @@ By far the easiest way to get up and running with Koito is using Podman. Here is
 Description=Koito scrobbler
 
 [Container]
-Image=ghcr.io/mradityaalok/koito-india-deezer:latest
+Image=ghcr.io/mradityaalok/koito:latest
 ContainerName=koito
 PublishPort=4110:4110
 Volume=koito-data:/etc/koito
@@ -33,12 +33,12 @@ systemctl --user daemon-reload
 systemctl --user enable --now koito
 ```
 
-Run `loginctl enable-linger` once if you want Koito to start at boot without an interactive login. View logs with `journalctl --user -u koito`, and update by pulling a new image (`podman pull ghcr.io/mradityaalok/koito-india-deezer:latest`) followed by `systemctl --user restart koito`.
+Run `loginctl enable-linger` once if you want Koito to start at boot without an interactive login. View logs with `journalctl --user -u koito`, and update by pulling a new image (`podman pull ghcr.io/mradityaalok/koito:latest`) followed by `systemctl --user restart koito`.
 
-Alternatively, build the image yourself with `podman build -f Containerfile -t ghcr.io/mradityaalok/koito-india-deezer:latest .`, or run it directly:
+Alternatively, build the image yourself with `podman build -f Containerfile -t ghcr.io/mradityaalok/koito:latest .`, or run it directly:
 
 ```sh
-podman run -d --name koito -p 4110:4110 -v koito-data:/etc/koito ghcr.io/mradityaalok/koito-india-deezer:latest
+podman run -d --name koito -p 4110:4110 -v koito-data:/etc/koito ghcr.io/mradityaalok/koito:latest
 ```
 
 :::note

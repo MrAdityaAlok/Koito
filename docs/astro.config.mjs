@@ -61,7 +61,7 @@ export default defineConfig({
     }),
   ],
 
-  site: "https://koito.io",
+  site: "https://github.com/MrAdityaAlok/koito",
 
   vite: {
     plugins: [tailwindcss()],
