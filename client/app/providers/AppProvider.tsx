@@ -1,11 +1,6 @@
 import { getCfg, type User } from "api/api";
 import { createContext, useContext, useEffect, useState } from "react";
 import pkg from "../../package.json";
-import semver from "semver";
-
-function isNewerVersion(current: string, latest: string): boolean {
-  return semver.gt(latest, current);
-}
 
 interface AppContextType {
   user: User | null | undefined;
@@ -13,7 +8,6 @@ interface AppContextType {
   homeItems: number;
   defaultTheme: string;
   currentVersion: string;
-  updateAvailable: boolean;
   firstActivity: Date | undefined;
   setConfigurableHomeActivity: (value: boolean) => void;
   setHomeItems: (value: number) => void;
@@ -48,7 +42,6 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
 
   const currentVersion = import.meta.env.VITE_KOITO_VERSION || pkg.version;
 
-  const [updateAvailable, setUpdateAvailable] = useState<boolean>(false);
   const [firstActivity, setFirstActivity] = useState<Date | undefined>();
 
   useEffect(() => {
@@ -80,15 +73,6 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
       .catch(() => {});
   }, []);
 
-  useEffect(() => {
-    fetch("https://api.github.com/repos/gabehf/koito/releases/latest")
-      .then((r) => r.json())
-      .then((r) => {
-        setUpdateAvailable(isNewerVersion(currentVersion, r.tag_name));
-      })
-      .catch((err) => console.log(err));
-  }, []);
-
   // Block rendering the app until config is loaded
   if (user === undefined || defaultTheme === undefined) {
     return null;
@@ -100,7 +84,6 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
     homeItems,
     defaultTheme,
     currentVersion,
-    updateAvailable,
     firstActivity,
     setConfigurableHomeActivity,
     setHomeItems,

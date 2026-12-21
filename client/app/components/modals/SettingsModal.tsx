@@ -15,7 +15,7 @@ interface Props {
 }
 
 export default function SettingsModal({ open, setOpen }: Props) {
-  const { user, updateAvailable } = useAppContext();
+  const { user } = useAppContext();
 
   const triggerClasses =
     "px-1 sm:px-4 py-2 w-full hover-bg-secondary " +
@@ -48,14 +48,8 @@ export default function SettingsModal({ open, setOpen }: Props) {
               </TabsTrigger>
             </>
           )}
-          <TabsTrigger
-            className={`${triggerClasses} inline-flex items-center gap-2`}
-            value="About"
-          >
-            About{" "}
-            {updateAvailable && (
-              <div className="h-1.5 w-1.5 rounded-full bg-(--color-info)" />
-            )}
+          <TabsTrigger className={triggerClasses} value="About">
+            About
           </TabsTrigger>
         </TabsList>
 
