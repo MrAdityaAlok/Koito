@@ -102,6 +102,7 @@ If the environment variable is defined without **and** with the suffix at the sa
 ##### KOITO_DISABLE_MUSICBRAINZ
 
 - Default: `false`
+- Description: Disables outgoing MusicBrainz API lookups. Does not disable matching MusicBrainz IDs sent by clients or already stored in the database.
 
 ##### KOITO_SUBSONIC_URL
 
