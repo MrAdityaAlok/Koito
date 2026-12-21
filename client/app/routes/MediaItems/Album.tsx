@@ -22,8 +22,6 @@ export default function Album() {
   const album = useLoaderData() as Album;
   const period = "all_time";
 
-  console.log(album);
-
   return (
     <MediaLayout
       type="Album"

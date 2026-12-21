@@ -35,10 +35,8 @@ export default function ThemeHelper() {
   const { setCustomTheme } = useTheme();
 
   const handleCustomTheme = () => {
-    console.log(custom);
     try {
       const theme = JSON.parse(custom) as Theme;
-      console.log(theme);
       setCustomTheme(theme);
     } catch (err) {
       console.log(err);

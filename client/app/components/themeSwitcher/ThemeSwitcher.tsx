@@ -30,12 +30,10 @@ export function ThemeSwitcher() {
   );
 
   const handleCustomTheme = () => {
-    console.log(custom);
     try {
       const themeData = JSON.parse(custom);
       setCustomTheme(themeData);
       setCustom(JSON.stringify(themeData, null, "  "));
-      console.log(themeData);
     } catch (err) {
       console.log(err);
     }

@@ -25,8 +25,6 @@ export default function TopThreeAlbums(props: Props) {
     return <p className="error">Error:{error.message}</p>;
   }
 
-  console.log(data);
-
   return (
     <div>
       {!props.hideTitle && <h3>Top Three Albums</h3>}
