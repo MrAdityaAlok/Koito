@@ -72,11 +72,13 @@ func (c *DeezerClient) queue(ctx context.Context, req *http.Request) ([]byte, er
 			l.Debug().Err(err).Str("url", req.RequestURI).Msg("Failed to contact ImageSrc")
 			done <- queue.RequestResult{Err: err}
 			return
-		} else if resp.StatusCode >= 300 || resp.StatusCode < 200 {
-			err = fmt.Errorf("received non-ok status from Deezer: %s", resp.Status)
-			done <- queue.RequestResult{Body: nil, Err: err}
 		}
 		defer resp.Body.Close()
+		if resp.StatusCode >= 300 || resp.StatusCode < 200 {
+			err = fmt.Errorf("received non-ok status from Deezer: %s", resp.Status)
+			done <- queue.RequestResult{Body: nil, Err: err}
+			return
+		}
 
 		body, err := io.ReadAll(resp.Body)
 		done <- queue.RequestResult{Body: body, Err: err}
