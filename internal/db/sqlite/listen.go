@@ -206,6 +206,9 @@ func (s *Sqlite) GetFirstListenUnix(ctx context.Context) (int64, error) {
 	var unix int64
 	err := row.Scan(&unix)
 	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, fmt.Errorf("GetFirstListenUnix: %w", db.ErrNotFound)
+		}
 		return 0, fmt.Errorf("GetFirstListenUnix: %w", err)
 	}
 

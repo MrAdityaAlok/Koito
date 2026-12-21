@@ -74,7 +74,7 @@ export const AppProvider = ({ children }: { children: React.ReactNode }) => {
     fetch("/apis/web/v1/first-activity")
       .then((r) => r.json())
       .then((data) => {
-        if (!data.error) {
+        if (!data.error && data.time) {
           setFirstActivity(new Date(data.time));
         }
       })
