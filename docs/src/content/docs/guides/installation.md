@@ -3,20 +3,42 @@ title: Installation
 description: Guide on how to install Koito to start tracking your listening history.
 ---
 
-## Docker
+## Podman
 
-By far the easiest way to get up and running with Koito is using docker. Here is an example Docker Compose file to get you up and running in minutes:
+By far the easiest way to get up and running with Koito is using Podman. Here is an example systemd Quadlet unit to get you up and running in minutes:
 
-```yaml title="compose.yaml"
-services:
-  koito:
-    image: gabehf/koito:latest
-    container_name: koito
-    ports:
-      - "4110:4110"
-    volumes:
-      - ./koito:/etc/koito
-    restart: unless-stopped
+```ini title="koito.container"
+[Unit]
+Description=Koito scrobbler
+
+[Container]
+Image=ghcr.io/mradityaalok/koito-india-deezer:latest
+ContainerName=koito
+PublishPort=4110:4110
+Volume=koito-data:/etc/koito
+
+[Service]
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
+```
+
+Install and start it with:
+
+```sh
+mkdir -p ~/.config/containers/systemd
+cp koito.container ~/.config/containers/systemd/
+systemctl --user daemon-reload
+systemctl --user enable --now koito
+```
+
+Run `loginctl enable-linger` once if you want Koito to start at boot without an interactive login. View logs with `journalctl --user -u koito`, and update by pulling a new image (`podman pull ghcr.io/mradityaalok/koito-india-deezer:latest`) followed by `systemctl --user restart koito`.
+
+Alternatively, build the image yourself with `podman build -f Containerfile -t ghcr.io/mradityaalok/koito-india-deezer:latest .`, or run it directly:
+
+```sh
+podman run -d --name koito -p 4110:4110 -v koito-data:/etc/koito ghcr.io/mradityaalok/koito-india-deezer:latest
 ```
 
 :::note
@@ -27,7 +49,7 @@ You can find a full list of configuration options in the [configuration referenc
 
 ## Build from source
 
-If you don't want to use docker, you can also build the application from source.
+If you don't want to use Podman, you can also build the application from source.
 
 **Note that no support is provided when running Koito built from source.**
 

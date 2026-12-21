@@ -5,22 +5,27 @@ description: How to set up Koito to work with your Navidrome instance.
 
 ## Configure Koito
 
-This quickstart assumes you are using Docker compose. Below is an example file, adjusted from the actual file I use personally.
+This quickstart assumes you are using Podman with systemd Quadlet. Below is an example unit, adjusted from the actual unit I use personally. Install it the same way as in the [installation guide](/guides/installation).
 
-```yaml title="compose.yaml"
-services:
-  koito:
-    image: gabehf/koito:latest
-    container_name: koito
-    environment:
-      - KOITO_SUBSONIC_URL=https://navidrome.mydomain.com # the url to your navidrome instance
-      - KOITO_SUBSONIC_PARAMS=u=<navidrome_username>&t=<navidrome_token>&s=<navidrome_salt>
-      - KOITO_DEFAULT_THEME=black # i like this theme, use whatever you want
-    ports:
-      - "4110:4110"
-    volumes:
-      - ./koito:/etc/koito
-    restart: unless-stopped
+```ini title="koito.container"
+[Unit]
+Description=Koito scrobbler
+
+[Container]
+Image=ghcr.io/mradityaalok/koito-india-deezer:latest
+ContainerName=koito
+Environment=KOITO_SUBSONIC_URL=https://navidrome.mydomain.com
+Environment=KOITO_SUBSONIC_PARAMS=u=<navidrome_username>&t=<navidrome_token>&s=<navidrome_salt>
+# i like this theme, use whatever you want
+Environment=KOITO_DEFAULT_THEME=black
+PublishPort=4110:4110
+Volume=koito-data:/etc/koito
+
+[Service]
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
 ```
 
 :::note

@@ -40,18 +40,10 @@ You can view my public instance with my listening data at https://koito.mnrva.de
 
 ## Installation
 
-See the [installation guide](https://koito.io/guides/installation/), or, if you just want to cut to the chase, use this docker compose file with a minimal configuration:
+See the [installation guide](docs/src/content/docs/guides/installation.md), or, if you just want to cut to the chase, run it with Podman:
 
-```yaml
-services:
-  koito:
-    image: gabehf/koito:latest
-    container_name: koito
-    ports:
-      - "4110:4110"
-    volumes:
-      - ./koito:/etc/koito
-    restart: unless-stopped
+```sh
+podman run -d --name koito -p 4110:4110 -v koito-data:/etc/koito ghcr.io/mradityaalok/koito-india-deezer:latest
 ```
 
 ## Importing Data
