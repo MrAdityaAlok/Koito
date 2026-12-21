@@ -4,7 +4,7 @@ import { defineConfig } from "vite";
 import tsconfigPaths from "vite-tsconfig-paths";
 import { vanillaExtractPlugin } from "@vanilla-extract/vite-plugin";
 
-const isDocker = process.env.BUILD_TARGET === "docker";
+const isContainer = process.env.BUILD_TARGET === "container";
 const apiUrl =`http://localhost:${process.env.KOITO_LISTEN_PORT || '4110'}`
 
 export default defineConfig({
@@ -24,7 +24,7 @@ export default defineConfig({
   resolve: {
     tsconfigPaths: true,
     alias: {
-      ...(isDocker ? { "react-dom/server": "react-dom/server.node" } : {}),
+      ...(isContainer ? { "react-dom/server": "react-dom/server.node" } : {}),
     },
   },
 });

@@ -4,3 +4,4 @@ assets
 docs
 client/node_modules
 client/build
+client/.react-router
