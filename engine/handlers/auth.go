@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"errors"
 	"net/http"
 	"time"
 
@@ -162,6 +163,10 @@ func UpdateUserHandler(store db.UserStore) http.HandlerFunc {
 		}
 
 		if err := store.UpdateUser(ctx, opts); err != nil {
+			if errors.Is(err, db.ErrPasswordTooLong) {
+				utils.WriteError(w, db.ErrPasswordTooLong.Error(), http.StatusBadRequest)
+				return
+			}
 			l.Error().Err(err).Msg("UpdateUserHandler: Update failed")
 			utils.WriteError(w, "update failed", http.StatusInternalServerError)
 			return

@@ -40,18 +40,10 @@ func validateAndNormalizePassword(password string) (string, error) {
 	if length < minPasswordLength {
 		return "", errors.New("password must be at least 8 characters long")
 	}
-	if len([]byte(password)) > maxPasswordLengthBytes {
-		password = string(truncateForBcrypt(password))
+	if len(password) > maxPasswordLengthBytes {
+		return "", db.ErrPasswordTooLong
 	}
 	return password, nil
-}
-
-func truncateForBcrypt(password string) []byte {
-	b := []byte(password)
-	if len(b) > 72 {
-		return b[:72]
-	}
-	return b
 }
 
 func (s *Sqlite) GetUserByUsername(ctx context.Context, username string) (*models.User, error) {
