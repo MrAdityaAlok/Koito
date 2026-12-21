@@ -5,6 +5,8 @@ interface Props {
   to: string;
   onClick: React.MouseEventHandler<HTMLAnchorElement>;
   img: string;
+  srcset?: string;
+  sizes?: string;
   imgSize?: number;
   text: string;
   subtext?: string;
@@ -19,6 +21,8 @@ function SearchResultItem(props: Props) {
     >
       <Image
         src={props.img}
+        srcset={props.srcset}
+        sizes={props.sizes}
         size={props.imgSize ? props.imgSize : 100}
         alt={props.text}
       />
@@ -47,6 +51,9 @@ function SearchResultArtistItem(props: Props) {
       <div className="relative">
         <img
           src={props.img}
+          srcSet={props.srcset}
+          sizes={props.sizes}
+          alt={props.text}
           style={{
             borderRadius: "var(--border-radius)",
           }}

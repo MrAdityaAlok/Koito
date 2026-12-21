@@ -67,7 +67,9 @@ export default function SearchResults({ data, onSelect, selectorMode }: Props) {
                   to={`/artist/${artist.id}`}
                   onClick={() => onSelect(artist.id)}
                   text={artist.name}
-                  img={artist.image.small}
+                  img={artist.image.medium}
+                  srcset={`${artist.image.medium} 300w, ${artist.image.large} 640w`}
+                  sizes="150px"
                 />
               )
             )}
@@ -103,7 +105,9 @@ export default function SearchResults({ data, onSelect, selectorMode }: Props) {
                     ? "Various Artists"
                     : album.artists[0].name
                 }
-                img={album.image.small}
+                img={album.image.medium}
+                srcset={`${album.image.small} 128w, ${album.image.medium} 300w`}
+                sizes="100px"
               />
             )
           )
@@ -130,7 +134,9 @@ export default function SearchResults({ data, onSelect, selectorMode }: Props) {
                 onClick={() => onSelect(track.id)}
                 text={track.title}
                 subtext={track.artists.map((a) => a.name).join(", ")}
-                img={track.image.small}
+                img={track.image.medium}
+                srcset={`${track.image.small} 128w, ${track.image.medium} 300w`}
+                sizes="75px"
                 imgSize={75}
               />
             )
