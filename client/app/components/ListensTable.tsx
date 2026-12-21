@@ -68,7 +68,7 @@ export default function ListensTable({
         {listens.map((item) => (
           <tr
             key={`last_listen_${item.time}`}
-            className="group border-b border-(--color-bg-tertiary) relative last:border-b-0"
+            className="group border-b border-(--color-bg-tertiary) last:border-b-0"
           >
             <td className={imgColSizeClasses}>
               <Link to={`/track/${item.track.id}`}>
@@ -101,15 +101,16 @@ export default function ListensTable({
             >
               {timeSince(new Date(item.time))}
             </td>
-            <td className="hidden sm:table">
-              <button
-                onClick={() => onDelete(item)}
-                className="absolute top-1/2 -translate-y-1/2 opacity-0 group-hover:opacity-100 transition-opacity text-(--color-fg-tertiary) hover:text-(--color-error)"
-                aria-label="Delete"
-                hidden={!user}
-              >
-                ×
-              </button>
+            <td className="hidden sm:table-cell align-middle w-6 pl-2 text-center">
+              {user && (
+                <button
+                  onClick={() => onDelete(item)}
+                  className="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity text-(--color-fg-tertiary) hover:text-(--color-error) cursor-pointer"
+                  aria-label="Delete"
+                >
+                  ×
+                </button>
+              )}
             </td>
           </tr>
         ))}
