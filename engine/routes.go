@@ -163,13 +163,19 @@ func fileServer(r chi.Router, path string, root http.FileSystem) {
 	}
 
 	fs := http.FileServer(root)
+	base := filepath.Clean("client/build/client")
+	basePrefix := base + string(os.PathSeparator)
 
 	r.Get(path+"*", func(w http.ResponseWriter, r *http.Request) {
-		filePath := filepath.Join("client/build/client", strings.TrimPrefix(r.URL.Path, path))
+		filePath := filepath.Join(base, strings.TrimPrefix(r.URL.Path, path))
+		if filePath != base && !strings.HasPrefix(filePath, basePrefix) {
+			http.NotFound(w, r)
+			return
+		}
 
 		if _, err := os.Stat(filePath); os.IsNotExist(err) {
 			w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
-			http.ServeFile(w, r, filepath.Join("client/build/client", "index.html"))
+			http.ServeFile(w, r, filepath.Join(base, "index.html"))
 			return
 		}
 
