@@ -1,0 +1,6 @@
+.git
+.github
+assets
+docs
+client/node_modules
+client/build

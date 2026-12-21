@@ -152,8 +152,8 @@ func bindRoutes(
 	filesDir := http.Dir(filepath.Join(workDir, "client/build/client"))
 	fileServer(r, "/", filesDir)
 
-	// serve client public files
-	filesDir = http.Dir(filepath.Join(workDir, "client/public"))
+	// serve client public files (copied into client/build/client by Vite)
+	filesDir = http.Dir(filepath.Join(workDir, "client/build/client"))
 	publicServer(r, "/public", filesDir)
 }
 
