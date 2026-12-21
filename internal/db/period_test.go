@@ -10,27 +10,28 @@ import (
 
 func TestListenActivityOptsToTimes(t *testing.T) {
 	now := time.Now().In(time.UTC)
-	weekday := int(now.Weekday())
-	startOfThisWeek := time.Date(now.Year(), now.Month(), now.Day()-weekday, 0, 0, 0, 0, time.UTC)
+	startOfThisWeek := db.StartOfWeek(now)
 	endOfThisWeek := startOfThisWeek.AddDate(0, 0, 7).Add(-time.Nanosecond)
 
-	t.Run("StepWeek range 1 covers current week", func(t *testing.T) {
+	t.Run("StepWeek range 1 covers current ISO week", func(t *testing.T) {
 		start, end := db.ListenActivityOptsToTimes(db.ListenActivityOpts{
 			Step:     db.StepWeek,
 			Range:    1,
 			Timezone: time.UTC,
 		})
+		require.Equal(t, time.Monday, start.Weekday())
 		require.Equal(t, startOfThisWeek, start)
 		require.Equal(t, endOfThisWeek, end)
 		require.True(t, start.Before(end))
 	})
 
-	t.Run("StepWeek range 4 covers 4 weeks", func(t *testing.T) {
+	t.Run("StepWeek range 4 covers 4 ISO weeks", func(t *testing.T) {
 		start, end := db.ListenActivityOptsToTimes(db.ListenActivityOpts{
 			Step:     db.StepWeek,
 			Range:    4,
 			Timezone: time.UTC,
 		})
+		require.Equal(t, time.Monday, start.Weekday())
 		require.Equal(t, startOfThisWeek.AddDate(0, 0, -21), start)
 		require.Equal(t, endOfThisWeek, end)
 	})

@@ -84,7 +84,7 @@ func TimeframeToTimeRange(tf Timeframe) (t1, t2 time.Time) {
 
 		// ISO week 1 contains Jan 4
 		jan4 := time.Date(year, 1, 4, 0, 0, 0, 0, loc)
-		week1Start := startOfWeek(jan4)
+		week1Start := StartOfWeek(jan4)
 
 		start := week1Start.AddDate(0, 0, (tf.Week-1)*7)
 		end := endOfWeek(start)
@@ -105,7 +105,8 @@ func TimeframeToTimeRange(tf Timeframe) (t1, t2 time.Time) {
 	return time.Time{}, time.Time{}
 }
 
-func startOfWeek(t time.Time) time.Time {
+// StartOfWeek returns Monday 00:00:00 of the ISO week containing t, in t's location.
+func StartOfWeek(t time.Time) time.Time {
 	// ISO week: Monday = 1
 	weekday := int(t.Weekday())
 	if weekday == 0 { // Sunday
@@ -114,7 +115,7 @@ func startOfWeek(t time.Time) time.Time {
 	return time.Date(t.Year(), t.Month(), t.Day()-weekday+1, 0, 0, 0, 0, t.Location())
 }
 func endOfWeek(t time.Time) time.Time {
-	return startOfWeek(t).AddDate(0, 0, 7).Add(-time.Second)
+	return StartOfWeek(t).AddDate(0, 0, 7).Add(-time.Second)
 }
 func endOfMonth(year int, month time.Month, loc *time.Location) time.Time {
 	startNextMonth := time.Date(year, month+1, 1, 0, 0, 0, 0, loc)

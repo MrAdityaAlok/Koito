@@ -161,12 +161,7 @@ func normalizeToStep(t time.Time, step db.StepInterval) time.Time {
 		return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, t.Location())
 
 	case db.StepWeek:
-		weekday := int(t.Weekday())
-		if weekday == 0 {
-			weekday = 7
-		}
-		start := t.AddDate(0, 0, -(weekday - 1))
-		return time.Date(start.Year(), start.Month(), start.Day(), 0, 0, 0, 0, t.Location())
+		return db.StartOfWeek(t)
 
 	case db.StepMonth:
 		return time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, t.Location())

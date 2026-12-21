@@ -56,8 +56,8 @@ const (
 
 // start is the time of 00:00 at the beginning of opts.Range opts.Steps ago,
 // end is the end time of the current opts.Step.
-// E.g. if step is StepWeek and range is 4, start will be the time 00:00 on Sunday on the 4th week ago,
-// and end will be 23:59:59 on Saturday at the end of the current week.
+// E.g. if step is StepWeek and range is 4, start will be the time 00:00 on Monday of the 4th week ago (ISO week),
+// and end will be 23:59:59 on Sunday at the end of the current week.
 // If opts.Year (or opts.Year + opts.Month) is provided, start and end will simply by the start and end times of that year/month.
 func ListenActivityOptsToTimes(opts ListenActivityOpts) (start, end time.Time) {
 	loc := opts.Timezone
@@ -91,9 +91,7 @@ func ListenActivityOptsToTimes(opts ListenActivityOpts) (start, end time.Time) {
 		end = today.AddDate(0, 0, 1).Add(-time.Nanosecond)
 
 	case StepWeek:
-		// Align to most recent Sunday
-		weekday := int(now.Weekday()) // Sunday = 0
-		startOfThisWeek := time.Date(now.Year(), now.Month(), now.Day()-weekday, 0, 0, 0, 0, loc)
+		startOfThisWeek := StartOfWeek(now)
 		start = startOfThisWeek.AddDate(0, 0, -7*opts.Range)
 		end = startOfThisWeek.AddDate(0, 0, 7).Add(-time.Nanosecond)
 
