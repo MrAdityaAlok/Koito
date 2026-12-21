@@ -209,30 +209,36 @@ func (s *Sqlite) GetListenStreak(ctx context.Context, opts db.ListenActivityOpts
 }
 
 func (s *Sqlite) GetActiveDays(ctx context.Context, tz *time.Location) (int, error) {
-
-	now := time.Now()
+	now := time.Now().In(tz)
 	eodUnix := time.Date(now.Year(), now.Month(), now.Day()+1, 0, 0, 0, 0, tz).Unix()
 
+	// Bucket by 15 minutes so 30/45-minute offset timezones (e.g. UTC+5:30, UTC+5:45)
+	// remain accurate across midnight boundaries.
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT (listened_at / 86400) * 86400 AS day_bucket,
-       	COUNT(*) AS listen_count
+		SELECT (listened_at / 900) * 900 AS bucket
 		FROM listens
-		WHERE listened_at <= ?
-		GROUP BY day_bucket
-		ORDER BY day_bucket DESC`, eodUnix)
-
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return 0, fmt.Errorf("GetListenStreak: %w", err)
+		WHERE listened_at < ?
+		GROUP BY bucket`, eodUnix)
+	if err != nil {
+		return 0, fmt.Errorf("GetActiveDays: %w", err)
 	}
 	defer rows.Close()
 
-	count := 0
-
+	activeDays := make(map[[3]int]struct{})
 	for rows.Next() {
-		count++
+		var bucketUnix int64
+		if err := rows.Scan(&bucketUnix); err != nil {
+			return 0, fmt.Errorf("GetActiveDays: %w", err)
+		}
+		t := time.Unix(bucketUnix, 0).In(tz)
+		y, m, d := t.Date()
+		activeDays[[3]int{y, int(m), d}] = struct{}{}
+	}
+	if err := rows.Err(); err != nil {
+		return 0, fmt.Errorf("GetActiveDays: %w", err)
 	}
 
-	return count, nil
+	return len(activeDays), nil
 }
 
 func (s *Sqlite) GetLongestListenStreak(ctx context.Context, opts db.ListenActivityOpts) (int, error) {
