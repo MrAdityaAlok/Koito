@@ -6,6 +6,7 @@ import ArtistLinks from "~/components/ArtistLinks";
 import { useState } from "react";
 import { useAppContext } from "~/providers/AppProvider";
 import ListensTable from "~/components/ListensTable";
+import Pagination from "~/components/Pagination";
 
 export async function clientLoader({ request }: LoaderFunctionArgs) {
   const url = new URL(request.url);
@@ -56,33 +57,21 @@ export default function Listens() {
       endpoint="listens"
       render={({ data, page, onNext, onPrev }) => (
         <div className="flex flex-col gap-5 text-sm md:text-[16px] w-11/12 max-w-[1000px]">
-          <div className="flex gap-15 mx-auto">
-            <button className="default" onClick={onPrev} disabled={page <= 1}>
-              Prev
-            </button>
-            <button
-              className="default"
-              onClick={onNext}
-              disabled={!data.has_next_page}
-            >
-              Next
-            </button>
-          </div>
+          <Pagination
+            page={page}
+            hasNextPage={data.has_next_page}
+            onPrev={onPrev}
+            onNext={onNext}
+          />
           <div>
             <ListensTable listens={data.items} onDelete={handleDelete} />
           </div>
-          <div className="flex gap-15 mx-auto">
-            <button className="default" onClick={onPrev} disabled={page <= 1}>
-              Prev
-            </button>
-            <button
-              className="default"
-              onClick={onNext}
-              disabled={!data.has_next_page}
-            >
-              Next
-            </button>
-          </div>
+          <Pagination
+            page={page}
+            hasNextPage={data.has_next_page}
+            onPrev={onPrev}
+            onNext={onNext}
+          />
         </div>
       )}
     />

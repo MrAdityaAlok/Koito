@@ -1,4 +1,5 @@
 import TopItemList from "~/components/TopItemList";
+import Pagination from "~/components/Pagination";
 import ChartLayout from "./ChartLayout";
 import { useLoaderData, type LoaderFunctionArgs } from "react-router";
 import { type Album, type PaginatedResponse, type Ranked } from "api/api";
@@ -31,18 +32,12 @@ export default function AlbumChart() {
       endpoint="chart/top/albums"
       render={({ data, page, onNext, onPrev }) => (
         <div className="flex flex-col gap-5 text-sm md:text-[16px] w-11/12 max-w-[1000px]">
-          <div className="flex gap-15 mx-auto">
-            <button className="default" onClick={onPrev} disabled={page <= 1}>
-              Prev
-            </button>
-            <button
-              className="default"
-              onClick={onNext}
-              disabled={!data.has_next_page}
-            >
-              Next
-            </button>
-          </div>
+          <Pagination
+            page={page}
+            hasNextPage={data.has_next_page}
+            onPrev={onPrev}
+            onNext={onNext}
+          />
           <TopItemList
             ranked
             separators
@@ -51,18 +46,12 @@ export default function AlbumChart() {
             type="album"
             slug=""
           />
-          <div className="flex gap-15 mx-auto">
-            <button className="default" onClick={onPrev} disabled={page <= 1}>
-              Prev
-            </button>
-            <button
-              className="default"
-              onClick={onNext}
-              disabled={!data.has_next_page}
-            >
-              Next
-            </button>
-          </div>
+          <Pagination
+            page={page}
+            hasNextPage={data.has_next_page}
+            onPrev={onPrev}
+            onNext={onNext}
+          />
         </div>
       )}
     />

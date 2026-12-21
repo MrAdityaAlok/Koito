@@ -8,8 +8,10 @@ interface Props {
   lazy?: boolean;
 }
 
-export default function ActivityGrid(props: Props) {
-  const classes = "image rounded-(--border-radius) border " + props.className;
+export default function Image(props: Props) {
+  const classes = props.className
+    ? `image rounded-(--border-radius) border ${props.className}`
+    : "image rounded-(--border-radius) border";
   return (
     <>
       <img
