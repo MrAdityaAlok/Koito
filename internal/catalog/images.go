@@ -91,6 +91,11 @@ func FetchMissingArtistImages(ctx context.Context, store db.ArtistStore) error {
 			})
 			if imgErr == nil && imgUrl != "" {
 				imgid = uuid.New()
+				if dlErr := imagecache.DownloadImage(imgid, imgUrl); dlErr != nil {
+					l.Err(dlErr).
+						Str("name", artist.Name).
+						Msg("FetchMissingArtistImages: Failed to cache artist image")
+				}
 				err = store.UpdateArtist(ctx, db.UpdateArtistOpts{
 					ID:       artist.ID,
 					Image:    imgid,
@@ -150,6 +155,11 @@ func FetchMissingAlbumImages(ctx context.Context, store db.AlbumStore) error {
 			})
 			if imgErr == nil && imgUrl != "" {
 				imgid = uuid.New()
+				if dlErr := imagecache.DownloadImage(imgid, imgUrl); dlErr != nil {
+					l.Err(dlErr).
+						Str("title", album.Title).
+						Msg("FetchMissingAlbumImages: Failed to cache album image")
+				}
 				err = store.UpdateAlbum(ctx, db.UpdateAlbumOpts{
 					ID:       album.ID,
 					Image:    imgid,
