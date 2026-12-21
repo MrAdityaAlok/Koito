@@ -90,7 +90,7 @@ func (c *DeezerClient) queue(ctx context.Context, req *http.Request) ([]byte, er
 
 func (c *DeezerClient) getEntity(ctx context.Context, endpoint string, result any) error {
 	l := logger.FromContext(ctx)
-	url := deezerBaseUrl + endpoint
+	url := c.url + endpoint
 	l.Debug().Msgf("Sending request to ImageSrc: GET %s", url)
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
