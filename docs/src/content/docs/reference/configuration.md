@@ -99,6 +99,11 @@ If the environment variable is defined without **and** with the suffix at the sa
 - Default: `https://api.deezer.com`
 - Description: Custom base URL for the Deezer API (for example, when routing requests through a proxy). Trailing slashes are trimmed automatically.
 
+##### KOITO_DEEZER_API_KEY
+
+- Default: empty
+- Description: Optional bearer token sent in the `Authorization: Bearer <key>` header for custom Deezer API URLs. Only constructed and sent when `KOITO_DEEZER_API_URL` is set.
+
 ##### KOITO_DISABLE_COVER_ART_ARCHIVE
 
 - Default: `false`

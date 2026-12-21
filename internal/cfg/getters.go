@@ -108,6 +108,12 @@ func DeezerApiUrl() string {
 	return globalConfig.deezerApiUrl
 }
 
+func DeezerApiKey() string {
+	lock.RLock()
+	defer lock.RUnlock()
+	return globalConfig.deezerApiKey
+}
+
 func CoverArtArchiveDisabled() bool {
 	lock.RLock()
 	defer lock.RUnlock()

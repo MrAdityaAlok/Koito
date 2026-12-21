@@ -166,3 +166,38 @@ func TestDeezerQueueNon2xxReturnsError(t *testing.T) {
 		t.Errorf("expected 429 status in error, got %q", err.Error())
 	}
 }
+
+func TestDeezerAuthHeader(t *testing.T) {
+	t.Run("sends Authorization header when configured", func(t *testing.T) {
+		var gotAuth string
+		c := newTestDeezerClient(t, func(w http.ResponseWriter, r *http.Request) {
+			gotAuth = r.Header.Get("Authorization")
+			json.NewEncoder(w).Encode(DeezerAlbumResponse{Data: []DeezerAlbum{testAlbum("Pathways", "Meltt", "meltt.jpg")}})
+		})
+		c.authHeader = "Bearer secret-key"
+
+		_, err := c.GetAlbumImages(context.Background(), []string{"Meltt"}, "Pathways")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if gotAuth != "Bearer secret-key" {
+			t.Errorf("Authorization header = %q, want %q", gotAuth, "Bearer secret-key")
+		}
+	})
+
+	t.Run("omits Authorization header when unset", func(t *testing.T) {
+		var gotAuth string
+		c := newTestDeezerClient(t, func(w http.ResponseWriter, r *http.Request) {
+			gotAuth = r.Header.Get("Authorization")
+			json.NewEncoder(w).Encode(DeezerAlbumResponse{Data: []DeezerAlbum{testAlbum("Pathways", "Meltt", "meltt.jpg")}})
+		})
+
+		_, err := c.GetAlbumImages(context.Background(), []string{"Meltt"}, "Pathways")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if gotAuth != "" {
+			t.Errorf("Authorization header = %q, want empty", gotAuth)
+		}
+	})
+}

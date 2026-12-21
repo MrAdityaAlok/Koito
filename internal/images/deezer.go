@@ -18,6 +18,7 @@ import (
 
 type DeezerClient struct {
 	url          string
+	authHeader   string
 	userAgent    string
 	requestQueue *queue.RequestQueue
 }
@@ -57,6 +58,9 @@ func NewDeezerClient() *DeezerClient {
 	ret := new(DeezerClient)
 	if customUrl := cfg.DeezerApiUrl(); customUrl != "" {
 		ret.url = customUrl
+		if apiKey := cfg.DeezerApiKey(); apiKey != "" {
+			ret.authHeader = "Bearer " + apiKey
+		}
 	} else {
 		ret.url = deezerBaseUrl
 	}
@@ -73,6 +77,9 @@ func (c *DeezerClient) queue(ctx context.Context, req *http.Request) ([]byte, er
 	l := logger.FromContext(ctx)
 	req.Header.Set("User-Agent", c.userAgent)
 	req.Header.Set("Accept", "application/json")
+	if c.authHeader != "" {
+		req.Header.Set("Authorization", c.authHeader)
+	}
 
 	resultChan := c.requestQueue.Enqueue(func(client *http.Client, done chan<- queue.RequestResult) {
 		resp, err := client.Do(req)
