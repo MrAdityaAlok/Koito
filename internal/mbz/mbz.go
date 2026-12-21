@@ -4,6 +4,7 @@ package mbz
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -13,6 +14,9 @@ import (
 	"github.com/gabehf/koito/queue"
 	"github.com/google/uuid"
 )
+
+// ErrNotFound indicates a permanent lookup miss (HTTP 400, 404, or 410) from MusicBrainz.
+var ErrNotFound = errors.New("musicbrainz entity not found")
 
 type MusicBrainzArea struct {
 	Name           string   `json:"name"`
@@ -81,11 +85,18 @@ func (c *MusicBrainzClient) queue(ctx context.Context, req *http.Request) ([]byt
 			l.Err(err).Str("url", req.RequestURI).Msg("Failed to contact MusicBrainz")
 			done <- queue.RequestResult{Err: err}
 			return
-		} else if resp.StatusCode >= 300 || resp.StatusCode < 200 {
-			err = fmt.Errorf("received non-ok status from MusicBrainz: %s", resp.Status)
-			done <- queue.RequestResult{Body: nil, Err: err}
 		}
 		defer resp.Body.Close()
+		if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone {
+			err = fmt.Errorf("%w: %s", ErrNotFound, resp.Status)
+			done <- queue.RequestResult{Body: nil, Err: err}
+			return
+		}
+		if resp.StatusCode >= 300 || resp.StatusCode < 200 {
+			err = fmt.Errorf("received non-ok status from MusicBrainz: %s", resp.Status)
+			done <- queue.RequestResult{Body: nil, Err: err}
+			return
+		}
 
 		body, err := io.ReadAll(resp.Body)
 		done <- queue.RequestResult{Body: body, Err: err}
