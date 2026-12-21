@@ -370,6 +370,15 @@ func TestArtistStringParse(t *testing.T) {
 		{"MINSU", "오해 금지 [Feat. BIG Naughty]"}:                                               {"MINSU", "BIG Naughty"},
 		{"MINSU", "오해 금지 Feat. BIG Naughty"}:                                                 {"MINSU", "BIG Naughty"},
 
+		// feat. artists containing "and" as a substring or hyphenated
+		{"Justin Timberlake", "SexyBack (feat. Timbaland)"}:  {"Justin Timberlake", "Timbaland"},
+		{"Artist", "Song (feat. Ariana Grande)"}:             {"Artist", "Ariana Grande"},
+		{"Artist", "Song (feat. Brandy)"}:                    {"Artist", "Brandy"},
+		{"Artist", "Song (feat. Andy Grammer)"}:              {"Artist", "Andy Grammer"},
+		{"Artist", "Song (feat. A, B, and C)"}:               {"Artist", "A", "B", "C"},
+		{"Artist", "Song (feat. A, Andy Grammer)"}:           {"Artist", "A", "Andy Grammer"},
+		{"Artist", "Song (feat. A-and-B)"}:                   {"Artist", "A-and-B"},
+
 		// custom separator
 		{"MIMiNARI//楠木ともり", "眠れない"}: {"MIMiNARI", "楠木ともり"},
 	}
