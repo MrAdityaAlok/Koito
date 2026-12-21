@@ -299,6 +299,7 @@ func TestSubmitListen_DoNotOverwriteMbzIDs(t *testing.T) {
 	}
 	artistMbzID := uuid.MustParse("10000000-0000-0000-0000-000000000000")
 	releaseMbzID := uuid.MustParse("01000000-0000-0000-0000-000000000000")
+	existingTrackMbzID := uuid.MustParse("00000000-0000-0000-0000-000000001001")
 	existingReleaseMbzID := uuid.MustParse("00000000-0000-0000-0000-000000000101")
 	trackMbzID := uuid.MustParse("00100000-0000-0000-0000-000000000000")
 	opts := catalog.SubmitListenOpts{
@@ -319,21 +320,27 @@ func TestSubmitListen_DoNotOverwriteMbzIDs(t *testing.T) {
 	err := catalog.SubmitListen(ctx, store, opts)
 	require.NoError(t, err)
 
-	// Verify that the listen was saved
+	// A distinct recording MBID creates a separate track rather than overwriting the existing track's MBID.
 	exists, err := store.RowExists(`
     SELECT EXISTS (
-      SELECT 1 FROM listens
-      WHERE track_id = $1
-    )`, 1)
+      SELECT 1 FROM listens l
+      JOIN tracks t ON t.id = l.track_id
+      WHERE t.musicbrainz_id = $1
+    )`, trackMbzID)
 	require.NoError(t, err)
-	assert.True(t, exists, "expected listen row to exist")
+	assert.True(t, exists, "expected listen row to exist for the distinct recording MBID")
 
-	// verify that track, release group, and artist are existing ones and not duplicates
+	// verify existing track, release group, and artist MBIDs were not overwritten
 	count, err := store.Count(`
+	SELECT COUNT(*) FROM tracks_with_title WHERE musicbrainz_id = $1
+	`, existingTrackMbzID)
+	require.NoError(t, err)
+	assert.Equal(t, 1, count, "existing track should not be overwritten")
+	count, err = store.Count(`
 	SELECT COUNT(*) FROM tracks_with_title WHERE musicbrainz_id = $1
 	`, trackMbzID)
 	require.NoError(t, err)
-	assert.Equal(t, 0, count, "duplicate track created")
+	assert.Equal(t, 1, count, "distinct recording should be saved as a separate track")
 	count, err = store.Count(`
 	SELECT COUNT(*) FROM releases_with_title WHERE musicbrainz_id = $1
 	`, releaseMbzID)
