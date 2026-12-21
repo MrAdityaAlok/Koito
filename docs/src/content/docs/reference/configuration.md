@@ -94,6 +94,11 @@ If the environment variable is defined without **and** with the suffix at the sa
 - Default: `false`
 - Description: Disables Deezer as a source for finding artist and album images.
 
+##### KOITO_DEEZER_API_URL
+
+- Default: `https://api.deezer.com`
+- Description: Custom base URL for the Deezer API (for example, when routing requests through a proxy). Trailing slashes are trimmed automatically.
+
 ##### KOITO_DISABLE_COVER_ART_ARCHIVE
 
 - Default: `false`

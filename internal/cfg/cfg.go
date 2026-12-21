@@ -34,6 +34,7 @@ const (
 	DEFAULT_PASSWORD_ENV           = "KOITO_DEFAULT_PASSWORD"
 	DEFAULT_THEME_ENV              = "KOITO_DEFAULT_THEME"
 	DISABLE_DEEZER_ENV             = "KOITO_DISABLE_DEEZER"
+	DEEZER_API_URL_ENV             = "KOITO_DEEZER_API_URL"
 	DISABLE_COVER_ART_ARCHIVE_ENV  = "KOITO_DISABLE_COVER_ART_ARCHIVE"
 	DISABLE_MUSICBRAINZ_ENV        = "KOITO_DISABLE_MUSICBRAINZ"
 	SUBSONIC_URL_ENV               = "KOITO_SUBSONIC_URL"
@@ -70,6 +71,7 @@ type config struct {
 	defaultUsername        string
 	defaultTheme           string
 	disableDeezer          bool
+	deezerApiUrl           string
 	disableCAA             bool
 	disableMusicBrainz     bool
 	subsonicUrl            string
@@ -166,6 +168,7 @@ func loadConfig(getenv func(string) string, version string) (*config, error) {
 	cfg.fetchImageDuringImport = parseBool(getenv(FETCH_IMAGES_DURING_IMPORT_ENV))
 
 	cfg.disableDeezer = parseBool(getenv(DISABLE_DEEZER_ENV))
+	cfg.deezerApiUrl = strings.TrimRight(strings.TrimSpace(getenv(DEEZER_API_URL_ENV)), "/")
 	cfg.disableCAA = parseBool(getenv(DISABLE_COVER_ART_ARCHIVE_ENV))
 	cfg.disableMusicBrainz = parseBool(getenv(DISABLE_MUSICBRAINZ_ENV))
 	cfg.subsonicUrl = getenv(SUBSONIC_URL_ENV)

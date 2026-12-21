@@ -55,7 +55,11 @@ const (
 
 func NewDeezerClient() *DeezerClient {
 	ret := new(DeezerClient)
-	ret.url = deezerBaseUrl
+	if customUrl := cfg.DeezerApiUrl(); customUrl != "" {
+		ret.url = customUrl
+	} else {
+		ret.url = deezerBaseUrl
+	}
 	ret.userAgent = cfg.UserAgent()
 	ret.requestQueue = queue.NewRequestQueue(5, 5)
 	return ret

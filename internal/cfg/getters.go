@@ -102,6 +102,12 @@ func DeezerDisabled() bool {
 	return globalConfig.disableDeezer
 }
 
+func DeezerApiUrl() string {
+	lock.RLock()
+	defer lock.RUnlock()
+	return globalConfig.deezerApiUrl
+}
+
 func CoverArtArchiveDisabled() bool {
 	lock.RLock()
 	defer lock.RUnlock()
