@@ -103,11 +103,14 @@ func (s *Sqlite) trackByTrackInfo(ctx context.Context, title string, releaseID i
 	placeholders := strings.Repeat("?,", len(artistIDs))
 	placeholders = placeholders[:len(placeholders)-1]
 	query := fmt.Sprintf(`
-		SELECT t.id FROM tracks_with_title t
+		SELECT t.id FROM tracks t
+		JOIN track_aliases ta ON ta.track_id = t.id
 		JOIN artist_tracks at2 ON at2.track_id = t.id
-		WHERE t.title = ? AND t.release_id = ? AND at2.artist_id IN (%s)
+		WHERE ta.alias = ? AND t.release_id = ? AND at2.artist_id IN (%s)
 		GROUP BY t.id
-		HAVING COUNT(DISTINCT at2.artist_id) = ?`, placeholders)
+		HAVING COUNT(DISTINCT at2.artist_id) = ?
+		ORDER BY MAX(ta.is_primary) DESC
+		LIMIT 1`, placeholders)
 
 	args := make([]any, 2+len(artistIDs)+1)
 	args[0] = title

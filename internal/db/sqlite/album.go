@@ -30,9 +30,12 @@ func (s *Sqlite) GetAlbum(ctx context.Context, opts db.GetAlbumOpts) (*models.Al
 	} else if opts.ArtistID != 0 && opts.Title != "" {
 		var id int32
 		err := s.db.QueryRowContext(ctx, `
-			SELECT r.id FROM releases_with_title r
+			SELECT r.id FROM releases r
+			JOIN release_aliases ra ON ra.release_id = r.id
 			JOIN artist_releases ar ON r.id = ar.release_id
-			WHERE r.title = ? AND ar.artist_id = ? LIMIT 1`,
+			WHERE ra.alias = ? AND ar.artist_id = ?
+			ORDER BY ra.is_primary DESC
+			LIMIT 1`,
 			opts.Title, opts.ArtistID).Scan(&id)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, fmt.Errorf("GetAlbum: by artist+title: %w", db.ErrNotFound)
