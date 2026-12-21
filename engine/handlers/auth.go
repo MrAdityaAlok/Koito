@@ -3,6 +3,7 @@ package handlers
 import (
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gabehf/koito/engine/middleware"
@@ -61,13 +62,15 @@ func LoginHandler(store db.UserStore) http.HandlerFunc {
 			return
 		}
 
+		secure := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 		http.SetCookie(w, &http.Cookie{
 			Name:     "koito_session",
 			Value:    session.ID.String(),
 			Expires:  expiresAt,
 			Path:     "/",
 			HttpOnly: true,
-			Secure:   false,
+			Secure:   secure,
+			SameSite: http.SameSiteLaxMode,
 		})
 
 		l.Debug().Msgf("LoginHandler: User %d authenticated", user.ID)
@@ -92,11 +95,14 @@ func LogoutHandler(store db.UserStore) http.HandlerFunc {
 			}
 		}
 
+		secure := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 		http.SetCookie(w, &http.Cookie{
 			Name:     "koito_session",
 			Value:    "",
 			Path:     "/",
 			HttpOnly: true,
+			Secure:   secure,
+			SameSite: http.SameSiteLaxMode,
 			MaxAge:   -1,
 		})
 
