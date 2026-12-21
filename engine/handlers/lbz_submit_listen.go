@@ -278,45 +278,49 @@ func doLbzRelay(requestBytes []byte, l *zerolog.Logger) {
 		initialBackoff   = 5 * time.Second
 		maxBackoff       = 40 * time.Second
 	)
-	l.Debug().Msg("doLbzRelay: Building ListenBrainz relay request")
-	req, err := http.NewRequest("POST", cfg.LbzRelayUrl()+"/submit-listens", bytes.NewBuffer(requestBytes))
-	if err != nil {
-		l.Err(err).Msg("doLbzRelay: Failed to build ListenBrainz relay request")
-		return
-	}
-	req.Header.Add("Authorization", "Token "+cfg.LbzRelayToken())
-	req.Header.Add("Content-Type", "application/json")
-
 	client := &http.Client{
 		Timeout: 30 * time.Second,
 	}
 
-	var resp *http.Response
-	var body []byte
+	url := cfg.LbzRelayUrl() + "/submit-listens"
+	authHeader := "Token " + cfg.LbzRelayToken()
+	userAgent := cfg.UserAgent()
 	start := time.Now()
 	backoff := initialBackoff
 
 	for {
+		l.Debug().Msg("doLbzRelay: Building ListenBrainz relay request")
+		req, err := http.NewRequest("POST", url, bytes.NewReader(requestBytes))
+		if err != nil {
+			l.Err(err).Msg("doLbzRelay: Failed to build ListenBrainz relay request")
+			return
+		}
+		req.Header.Set("Authorization", authHeader)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("User-Agent", userAgent)
+
 		l.Debug().Msg("doLbzRelay: Sending ListenBrainz relay request")
-		resp, err = client.Do(req)
+		resp, err := client.Do(req)
 		if err != nil {
 			l.Err(err).Msg("doLbzRelay: Failed to send ListenBrainz relay request")
 			return
 		}
-		defer resp.Body.Close()
 
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			resp.Body.Close()
 			l.Info().Msg("doLbzRelay: Successfully relayed ListenBrainz submission")
 			return
 		}
 
-		body, _ = io.ReadAll(resp.Body)
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
 
-		if resp.StatusCode >= 500 && time.Since(start)+backoff <= maxRetryDuration {
+		retryable := resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests
+		if retryable && time.Since(start)+backoff <= maxRetryDuration {
 			l.Warn().
 				Int("status", resp.StatusCode).
 				Str("response", string(body)).
-				Msg("doLbzRelay: Retryable server error from ListenBrainz relay, retrying...")
+				Msg("doLbzRelay: Retryable error from ListenBrainz relay, retrying...")
 			time.Sleep(backoff)
 			backoff *= 2
 			if backoff > maxBackoff {
