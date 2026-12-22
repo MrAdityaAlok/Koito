@@ -83,15 +83,19 @@ func (c *SubsonicClient) queue(ctx context.Context, req *http.Request) ([]byte, 
 		done <- queue.RequestResult{Body: body, Err: err}
 	})
 
-	result := <-resultChan
-	return result.Body, result.Err
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case result := <-resultChan:
+		return result.Body, result.Err
+	}
 }
 
 func (c *SubsonicClient) getEntity(ctx context.Context, endpoint string, result any) error {
 	l := logger.FromContext(ctx)
 	url := c.url + endpoint
 	l.Debug().Msgf("Sending request to ImageSrc: GET %s", url)
-	req, err := http.NewRequest("GET", url, nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 	if err != nil {
 		return fmt.Errorf("getEntity: %w", err)
 	}

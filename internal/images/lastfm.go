@@ -89,8 +89,12 @@ func (c *LastFMClient) queue(ctx context.Context, req *http.Request) ([]byte, er
 		done <- queue.RequestResult{Body: body, Err: err}
 	})
 
-	result := <-resultChan
-	return result.Body, result.Err
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case result := <-resultChan:
+		return result.Body, result.Err
+	}
 }
 
 func (c *LastFMClient) getEntity(ctx context.Context, params url.Values, result any) error {
@@ -106,7 +110,7 @@ func (c *LastFMClient) getEntity(ctx context.Context, params url.Values, result 
 
 	l.Debug().Msgf("Sending request to LastFM: GET %s", reqUrl.String())
 
-	req, err := http.NewRequest("GET", reqUrl.String(), nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", reqUrl.String(), nil)
 	if err != nil {
 		return fmt.Errorf("getEntity: %w", err)
 	}
