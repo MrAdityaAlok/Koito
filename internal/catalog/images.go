@@ -84,6 +84,10 @@ func fetchAndCache(ctx context.Context, skip bool, entity string, fetchFn func(c
 	l := logger.FromContext(ctx)
 	imgURL, err := fetchFn(ctx)
 	if err != nil {
+		if errors.Is(err, images.ErrNoProviders) {
+			l.Debug().Str("entity", entity).Msg("No image providers enabled; leaving pending")
+			return uuid.Nil, "", err
+		}
 		if errors.Is(err, images.ErrNotFound) {
 			l.Debug().Err(err).Str("entity", entity).Msg("No image found; marking NA")
 			return uuid.Nil, ImageSourceUnavailable, err

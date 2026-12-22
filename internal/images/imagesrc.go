@@ -22,6 +22,8 @@ var (
 	ErrRateLimited = errors.New("image provider rate limited")
 	// ErrPermanentImageError indicates a resolved image URL is permanently unusable (404/410/non-image).
 	ErrPermanentImageError = errors.New("image permanently unavailable")
+	// ErrNoProviders indicates no image providers are configured/enabled.
+	ErrNoProviders = errors.New("no image providers enabled")
 )
 
 var sharedHTTPClient = &http.Client{Timeout: 10 * time.Second}
@@ -64,7 +66,15 @@ type AlbumImageOpts struct {
 	ReleaseGroupMbzID *uuid.UUID
 }
 
-const caaBaseUrl = "https://coverartarchive.org"
+const (
+	caaBaseUrl           = "https://coverartarchive.org"
+	maxImageDownloadSize = 20 << 20 // 20 MiB
+)
+
+type limitedReadCloser struct {
+	io.Reader
+	io.Closer
+}
 
 // Initialize configures enabled image providers once at startup.
 func Initialize(opts ImageSourceOpts) {
@@ -114,7 +124,7 @@ func GetArtistImage(ctx context.Context, opts ArtistImageOpts) (string, error) {
 	l := logger.FromContext(ctx)
 	if !imgsrc.deezerEnabled && !imgsrc.subsonicEnabled && !imgsrc.lastfmEnabled {
 		l.Warn().Msg("GetArtistImage: No image providers are enabled")
-		return "", ErrNotFound
+		return "", ErrNoProviders
 	}
 	if len(opts.Aliases) == 0 {
 		return "", ErrNotFound
@@ -159,7 +169,7 @@ func GetAlbumImage(ctx context.Context, opts AlbumImageOpts) (string, error) {
 	l := logger.FromContext(ctx)
 	if !imgsrc.subsonicEnabled && !imgsrc.caaEnabled && !imgsrc.lastfmEnabled && !imgsrc.deezerEnabled {
 		l.Warn().Msg("GetAlbumImage: No image providers are enabled")
-		return "", ErrNotFound
+		return "", ErrNoProviders
 	}
 
 	var transientErr error
@@ -283,7 +293,10 @@ func FetchImage(ctx context.Context, rawURL string) (io.ReadCloser, error) {
 		resp.Body.Close()
 		return nil, fmt.Errorf("FetchImage: content type %q: %w", contentType, ErrPermanentImageError)
 	}
-	return resp.Body, nil
+	return limitedReadCloser{
+		Reader: io.LimitReader(resp.Body, maxImageDownloadSize),
+		Closer: resp.Body,
+	}, nil
 }
 
 // ValidateImageURL checks that rawURL points to a valid image via a HEAD request.

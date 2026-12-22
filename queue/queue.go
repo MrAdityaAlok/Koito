@@ -80,8 +80,18 @@ func (q *RequestQueue) start() {
 					item.done <- RequestResult{Err: item.ctx.Err()}
 					continue
 				}
-				if err := q.limiter.Wait(item.ctx); err != nil {
-					item.done <- RequestResult{Err: err}
+				waitCtx, cancelWait := context.WithCancel(item.ctx)
+				stop := context.AfterFunc(q.ctx, cancelWait)
+				waitErr := q.limiter.Wait(waitCtx)
+				stop()
+				cancelWait()
+				if waitErr != nil {
+					if q.ctx.Err() != nil {
+						item.done <- RequestResult{Err: q.ctx.Err()}
+						q.drain()
+						return
+					}
+					item.done <- RequestResult{Err: waitErr}
 					continue
 				}
 				if q.ctx.Err() != nil {

@@ -28,7 +28,10 @@ const (
 	// MD5 of empty string; Deezer CDN uses this hash when no real image exists.
 	deezerPlaceholderHash    = "d41d8cd98f00b204e9800998ecf8427e"
 	defaultRateLimitCooldown = 60 * time.Second
+	minRateLimitCooldown     = 10 * time.Second
+	maxRateLimitCooldown     = 10 * time.Minute
 	maxLoggedBodyBytes       = 8 * 1024
+	maxResponseBodyBytes     = 2 << 20 // 2 MiB
 )
 
 type DeezerClient struct {
@@ -148,7 +151,7 @@ func (c *DeezerClient) doRequest(ctx context.Context, req *http.Request) (int, [
 		defer resp.Body.Close()
 		status = resp.StatusCode
 		headers = resp.Header.Clone()
-		body, err := io.ReadAll(resp.Body)
+		body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBodyBytes))
 		done <- queue.RequestResult{Body: body, Err: err}
 	})
 
@@ -427,15 +430,16 @@ func parseRetryAfter(val string, now time.Time) time.Duration {
 	if val == "" {
 		return defaultRateLimitCooldown
 	}
+	var d time.Duration
 	if secs, err := strconv.Atoi(val); err == nil && secs > 0 {
-		return time.Duration(secs) * time.Second
+		d = time.Duration(secs) * time.Second
+	} else if t, err := http.ParseTime(val); err == nil {
+		d = t.Sub(now)
 	}
-	if t, err := http.ParseTime(val); err == nil {
-		if d := t.Sub(now); d > 0 {
-			return d
-		}
+	if d <= 0 {
+		return defaultRateLimitCooldown
 	}
-	return defaultRateLimitCooldown
+	return min(max(d, minRateLimitCooldown), maxRateLimitCooldown)
 }
 
 func truncateForLog(body []byte) string {
