@@ -23,6 +23,29 @@ func testAlbum(title, artist, cover string) DeezerAlbum {
 	}
 }
 
+func TestNormalizeMatchTextMapsDashesToSpaces(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{name: "ASCII hyphen in artist", in: "ANAND-MILIND", want: "anand milind"},
+		{name: "ASCII hyphen in title", in: "Rock-N-Roll", want: "rock n roll"},
+		{name: "en dash", in: "The–Band", want: "the band"},
+		{name: "em dash", in: "The—Band", want: "the band"},
+		{name: "whitespace collapse", in: "  Anand  -  Milind  ", want: "anand milind"},
+		{name: "quotes stay normalized", in: "Don’t–Stop", want: "don't stop"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := normalizeMatchText(tt.in); got != tt.want {
+				t.Errorf("normalizeMatchText(%q) = %q, want %q", tt.in, got, tt.want)
+			}
+		})
+	}
+}
+
 func newTestDeezerClient(t *testing.T, handler http.HandlerFunc) *DeezerClient {
 	t.Helper()
 	srv := httptest.NewServer(handler)

@@ -397,8 +397,9 @@ func isDeezerPlaceholder(rawURL string) bool {
 
 func normalizeMatchText(s string) string {
 	s = strings.NewReplacer(
-		"\u2013", "-", // en dash
-		"\u2014", "-", // em dash
+		"-", " ", // hyphen
+		"\u2013", " ", // en dash
+		"\u2014", " ", // em dash
 		"\u2018", "'", // left single quote
 		"\u2019", "'", // right single quote
 	).Replace(s)
