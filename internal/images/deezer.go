@@ -411,13 +411,15 @@ func normalizeMatchText(s string) string {
 }
 
 var (
-	bracketedFeature  = regexp.MustCompile(`(?i)[(\[{]\s*(?:feat(?:uring)?|ft)\.?\s+[^()\[\]{}]+[)\]}]`)
-	inlineFeature     = regexp.MustCompile(`(?i)\s+(?:feat(?:uring)?|ft)\.?\s+[^()\[\]{}<>–—-]+$`)
-	albumSingleSuffix = regexp.MustCompile(`(?i)\s*[-–—]\s*single\s*$`)
+	bracketedFeature     = regexp.MustCompile(`(?i)[(\[{]\s*(?:feat(?:uring)?|ft)\.?\s+[^()\[\]{}]+[)\]}]`)
+	inlineFeature        = regexp.MustCompile(`(?i)\s+(?:feat(?:uring)?|ft)\.?\s+[^()\[\]{}<>–—-]+$`)
+	albumSingleSuffix    = regexp.MustCompile(`(?i)\s*[-–—]\s*single\s*$`)
+	albumSoundtrackLabel = regexp.MustCompile(`(?:\s*:\s*|\s+)original motion picture soundtrack\b`)
 )
 
 func normalizeAlbumTitleFallback(s string) string {
-	return normalizeArtworkTextFallback(albumSingleSuffix.ReplaceAllString(s, ""))
+	s = normalizeArtworkTextFallback(albumSingleSuffix.ReplaceAllString(s, ""))
+	return normalizeMatchText(albumSoundtrackLabel.ReplaceAllString(s, " "))
 }
 
 func normalizeArtworkTextFallback(s string) string {

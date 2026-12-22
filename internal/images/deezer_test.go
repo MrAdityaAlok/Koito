@@ -169,6 +169,50 @@ func TestAlbumArtworkTitleMatching(t *testing.T) {
 	}
 }
 
+func TestAlbumArtworkSoundtrackMatching(t *testing.T) {
+	const artist = "Artist"
+	const appleArtwork = "https://is1.mzstatic.com/{w}x{h}.jpg"
+	l := zerolog.Nop()
+	for _, tt := range []struct {
+		name, target, candidate string
+		want                    bool
+	}{
+		{"colon and brackets", "The Odyssey: Original Motion Picture Soundtrack", "The Odyssey (Original Motion Picture Soundtrack)", true},
+		{"missing suffix", "The Odyssey (Original Motion Picture Soundtrack)", "The Odyssey", true},
+		{"suffix on candidate", "The Odyssey", "The Odyssey (ORIGINAL MOTION PICTURE SOUNDTRACK)", true},
+		{"preserve edition", "The Odyssey: Original Motion Picture Soundtrack (Deluxe)", "The Odyssey (Deluxe)", true},
+		{"different edition", "The Odyssey (Original Motion Picture Soundtrack) (Deluxe)", "The Odyssey", false},
+		{"different title", "The Odyssey (Original Motion Picture Soundtrack)", "Other (Original Motion Picture Soundtrack)", false},
+		{"different suffix", "The Odyssey", "The Odyssey (Original Television Soundtrack)", false},
+		{"partial label", "The Odyssey", "The Odyssey (Original Motion Picture Soundtracks)", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			deezer := matchDeezerAlbum(&l, []DeezerAlbum{testAlbum(tt.candidate, artist, "cover.jpg")}, []string{artist}, []string{tt.target}, false)
+			if (deezer != "") != tt.want {
+				t.Errorf("Deezer match = %q, want match %v", deezer, tt.want)
+			}
+			apple, err := matchAppleMusicAlbum(&l, []appleMusicAlbum{appleTestAlbum(tt.candidate, artist, appleArtwork)}, []string{artist}, []string{tt.target}, false)
+			if err != nil || (apple != "") != tt.want {
+				t.Errorf("Apple match = %q, error %v, want match %v", apple, err, tt.want)
+			}
+		})
+	}
+
+	target := "The Odyssey (Original Motion Picture Soundtrack)"
+	deezer := []DeezerAlbum{testAlbum("The Odyssey", artist, "fallback.jpg"), testAlbum(target, artist, "exact.jpg")}
+	if got := matchDeezerAlbum(&l, deezer, []string{artist}, []string{target}, false); got != "exact.jpg" {
+		t.Errorf("Deezer exact title = %q", got)
+	}
+	albums := []appleMusicAlbum{
+		appleTestAlbum("The Odyssey", artist, appleArtwork),
+		appleTestAlbum(target, artist, "https://is1.mzstatic.com/exact/{w}x{h}.jpg"),
+	}
+	apple, err := matchAppleMusicAlbum(&l, albums, []string{artist}, []string{target}, false)
+	if err != nil || apple != "https://is1.mzstatic.com/exact/1200x1200.jpg" {
+		t.Errorf("Apple exact title = %q, error %v", apple, err)
+	}
+}
+
 func TestAlbumArtworkTitleMatchingProviderLookups(t *testing.T) {
 	const title = "Die for a Man (Galantis Remix)"
 	const artist = "Bebe Rexha"
