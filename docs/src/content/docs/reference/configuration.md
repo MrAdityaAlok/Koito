@@ -94,6 +94,16 @@ If the environment variable is defined without **and** with the suffix at the sa
 - Default: `false`
 - Description: Disables Deezer as a source for finding artist and album images.
 
+##### KOITO_ENABLE_APPLE_MUSIC
+
+- Default: `false`
+- Description: Enables Apple Music as an artist and album artwork source, tried before Deezer. This uses an unofficial web-player token and may stop working if Apple changes its website. Artists and albums already marked as having no artwork are not automatically retried until their metadata changes.
+
+##### KOITO_APPLE_MUSIC_STOREFRONT
+
+- Default: `US`
+- Description: Two-letter country code for the Apple Music catalog.
+
 ##### KOITO_DEEZER_API_URL
 
 - Default: `https://api.deezer.com`

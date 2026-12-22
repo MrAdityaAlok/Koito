@@ -29,22 +29,25 @@ var (
 var sharedHTTPClient = &http.Client{Timeout: 10 * time.Second}
 
 type ImageSource struct {
-	userAgent       string
-	deezerEnabled   bool
-	deezerC         *DeezerClient
-	subsonicEnabled bool
-	subsonicC       *SubsonicClient
-	lastfmEnabled   bool
-	lastfmC         *LastFMClient
-	caaEnabled      bool
+	userAgent         string
+	deezerEnabled     bool
+	deezerC           *DeezerClient
+	appleMusicEnabled bool
+	appleMusicC       *appleMusicClient
+	subsonicEnabled   bool
+	subsonicC         *SubsonicClient
+	lastfmEnabled     bool
+	lastfmC           *LastFMClient
+	caaEnabled        bool
 }
 
 type ImageSourceOpts struct {
-	UserAgent      string
-	EnableCAA      bool
-	EnableDeezer   bool
-	EnableSubsonic bool
-	EnableLastFM   bool
+	UserAgent        string
+	EnableCAA        bool
+	EnableAppleMusic bool
+	EnableDeezer     bool
+	EnableSubsonic   bool
+	EnableLastFM     bool
 }
 
 var once sync.Once
@@ -88,6 +91,10 @@ func Initialize(opts ImageSourceOpts) {
 			imgsrc.deezerEnabled = true
 			imgsrc.deezerC = NewDeezerClient()
 		}
+		if opts.EnableAppleMusic {
+			imgsrc.appleMusicEnabled = true
+			imgsrc.appleMusicC = newAppleMusicClient()
+		}
 		if opts.EnableSubsonic {
 			imgsrc.subsonicEnabled = true
 			imgsrc.subsonicC = NewSubsonicClient()
@@ -123,7 +130,7 @@ func recordTransientErr(current, next error) error {
 
 func GetArtistImage(ctx context.Context, opts ArtistImageOpts) (string, error) {
 	l := logger.FromContext(ctx)
-	if !imgsrc.deezerEnabled && !imgsrc.subsonicEnabled && !imgsrc.lastfmEnabled {
+	if !imgsrc.appleMusicEnabled && !imgsrc.deezerEnabled && !imgsrc.subsonicEnabled && !imgsrc.lastfmEnabled {
 		l.Warn().Msg("GetArtistImage: No image providers are enabled")
 		return "", ErrNoProviders
 	}
@@ -136,6 +143,15 @@ func GetArtistImage(ctx context.Context, opts ArtistImageOpts) (string, error) {
 		img, err := imgsrc.subsonicC.GetArtistImage(ctx, opts.MBID, opts.Aliases[0])
 		if err != nil {
 			l.Debug().Err(err).Msg("GetArtistImage: Subsonic lookup failed")
+			transientErr = recordTransientErr(transientErr, err)
+		} else if img != "" {
+			return img, nil
+		}
+	}
+	if imgsrc.appleMusicEnabled {
+		img, err := imgsrc.appleMusicC.GetArtistImage(ctx, opts.Aliases)
+		if err != nil {
+			l.Debug().Err(err).Msg("GetArtistImage: Apple Music lookup failed")
 			transientErr = recordTransientErr(transientErr, err)
 		} else if img != "" {
 			return img, nil
@@ -168,7 +184,7 @@ func GetArtistImage(ctx context.Context, opts ArtistImageOpts) (string, error) {
 
 func GetAlbumImage(ctx context.Context, opts AlbumImageOpts) (string, error) {
 	l := logger.FromContext(ctx)
-	if !imgsrc.subsonicEnabled && !imgsrc.caaEnabled && !imgsrc.lastfmEnabled && !imgsrc.deezerEnabled {
+	if !imgsrc.subsonicEnabled && !imgsrc.caaEnabled && !imgsrc.lastfmEnabled && !imgsrc.appleMusicEnabled && !imgsrc.deezerEnabled {
 		l.Warn().Msg("GetAlbumImage: No image providers are enabled")
 		return "", ErrNoProviders
 	}
@@ -195,6 +211,15 @@ func GetAlbumImage(ctx context.Context, opts AlbumImageOpts) (string, error) {
 		img, err := imgsrc.lastfmC.GetAlbumImage(ctx, opts.ReleaseMbzID, opts.Artists[0], opts.Album)
 		if err != nil {
 			l.Debug().Err(err).Msg("GetAlbumImage: LastFM lookup failed")
+			transientErr = recordTransientErr(transientErr, err)
+		} else if img != "" {
+			return img, nil
+		}
+	}
+	if imgsrc.appleMusicEnabled {
+		img, err := imgsrc.appleMusicC.GetAlbumImage(ctx, opts)
+		if err != nil {
+			l.Debug().Err(err).Msg("GetAlbumImage: Apple Music lookup failed")
 			transientErr = recordTransientErr(transientErr, err)
 		} else if img != "" {
 			return img, nil

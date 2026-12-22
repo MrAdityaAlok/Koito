@@ -114,6 +114,18 @@ func DeezerApiKey() string {
 	return globalConfig.deezerApiKey
 }
 
+func AppleMusicEnabled() bool {
+	lock.RLock()
+	defer lock.RUnlock()
+	return globalConfig.enableAppleMusic
+}
+
+func AppleMusicStorefront() string {
+	lock.RLock()
+	defer lock.RUnlock()
+	return globalConfig.appleMusicStorefront
+}
+
 func CoverArtArchiveDisabled() bool {
 	lock.RLock()
 	defer lock.RUnlock()

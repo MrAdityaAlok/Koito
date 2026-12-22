@@ -36,6 +36,8 @@ const (
 	DISABLE_DEEZER_ENV             = "KOITO_DISABLE_DEEZER"
 	DEEZER_API_URL_ENV             = "KOITO_DEEZER_API_URL"
 	DEEZER_API_KEY_ENV             = "KOITO_DEEZER_API_KEY"
+	ENABLE_APPLE_MUSIC_ENV         = "KOITO_ENABLE_APPLE_MUSIC"
+	APPLE_MUSIC_STOREFRONT_ENV     = "KOITO_APPLE_MUSIC_STOREFRONT"
 	DISABLE_COVER_ART_ARCHIVE_ENV  = "KOITO_DISABLE_COVER_ART_ARCHIVE"
 	DISABLE_MUSICBRAINZ_ENV        = "KOITO_DISABLE_MUSICBRAINZ"
 	SUBSONIC_URL_ENV               = "KOITO_SUBSONIC_URL"
@@ -74,6 +76,8 @@ type config struct {
 	disableDeezer          bool
 	deezerApiUrl           string
 	deezerApiKey           string
+	enableAppleMusic       bool
+	appleMusicStorefront   string
 	disableCAA             bool
 	disableMusicBrainz     bool
 	subsonicUrl            string
@@ -172,6 +176,15 @@ func loadConfig(getenv func(string) string, version string) (*config, error) {
 	cfg.disableDeezer = parseBool(getenv(DISABLE_DEEZER_ENV))
 	cfg.deezerApiUrl = strings.TrimRight(strings.TrimSpace(getenv(DEEZER_API_URL_ENV)), "/")
 	cfg.deezerApiKey = strings.TrimSpace(getenv(DEEZER_API_KEY_ENV))
+	cfg.enableAppleMusic = parseBool(getenv(ENABLE_APPLE_MUSIC_ENV))
+	cfg.appleMusicStorefront = strings.ToLower(strings.TrimSpace(getenv(APPLE_MUSIC_STOREFRONT_ENV)))
+	if cfg.appleMusicStorefront == "" {
+		cfg.appleMusicStorefront = "us"
+	}
+	if len(cfg.appleMusicStorefront) != 2 || cfg.appleMusicStorefront[0] < 'a' || cfg.appleMusicStorefront[0] > 'z' ||
+		cfg.appleMusicStorefront[1] < 'a' || cfg.appleMusicStorefront[1] > 'z' {
+		return nil, fmt.Errorf("loadConfig: %s must be a two-letter country code", APPLE_MUSIC_STOREFRONT_ENV)
+	}
 	cfg.disableCAA = parseBool(getenv(DISABLE_COVER_ART_ARCHIVE_ENV))
 	cfg.disableMusicBrainz = parseBool(getenv(DISABLE_MUSICBRAINZ_ENV))
 	cfg.subsonicUrl = getenv(SUBSONIC_URL_ENV)
