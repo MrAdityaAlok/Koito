@@ -181,6 +181,16 @@ func EnsureAlbumImage(ctx context.Context, store db.AlbumStore, albumID int32) (
 
 	queryArtists := utils.FlattenSimpleArtistNames(album.Artists)
 	matchArtists := append([]string(nil), queryArtists...)
+	if aliasStore, ok := store.(interface {
+		GetAllArtistAliases(context.Context, int32) ([]models.Alias, error)
+	}); ok {
+		for _, a := range album.Artists {
+			if rows, err := aliasStore.GetAllArtistAliases(ctx, a.ID); err == nil {
+				matchArtists = append(matchArtists, utils.FlattenAliases(rows)...)
+			}
+		}
+		matchArtists = utils.UniqueIgnoringCase(matchArtists)
+	}
 
 	imgID, imgSrc, fetchErr := FetchAndCacheAlbumImage(ctx, false, images.AlbumImageOpts{
 		Artists:      queryArtists,
