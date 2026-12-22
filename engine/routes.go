@@ -34,6 +34,9 @@ func bindRoutes(
 	}
 	r.Use(chimiddleware.GetHead)
 
+	r.Get("/image/placeholder/{filename}", handlers.PlaceholderImageHandler())
+	r.Get("/image/artist/{id}/{filename}", handlers.ArtistImageHandler(db))
+	r.Get("/image/album/{id}/{filename}", handlers.AlbumImageHandler(db))
 	r.With(chimiddleware.RequestSize(5<<20)).
 		Get("/image/{image_id}/{filename}", handlers.ImageHandler(db))
 
