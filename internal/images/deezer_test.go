@@ -3,11 +3,14 @@ package images
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/gabehf/koito/queue"
 )
@@ -20,8 +23,6 @@ func testAlbum(title, artist, cover string) DeezerAlbum {
 	}
 }
 
-// newTestDeezerClient creates a DeezerClient backed by an httptest server that serves
-// album search results keyed by the q query parameter and counts total requests.
 func newTestDeezerClient(t *testing.T, handler http.HandlerFunc) *DeezerClient {
 	t.Helper()
 	srv := httptest.NewServer(handler)
@@ -30,141 +31,263 @@ func newTestDeezerClient(t *testing.T, handler http.HandlerFunc) *DeezerClient {
 		url:          srv.URL,
 		userAgent:    "koito-test",
 		requestQueue: queue.NewRequestQueue(100, 100),
+		now:          time.Now,
 	}
 	t.Cleanup(c.Shutdown)
 	return c
 }
 
-func newAlbumSearchClient(t *testing.T, results map[string][]DeezerAlbum) (*DeezerClient, *atomic.Int32) {
+func newAlbumSearchClient(t *testing.T, results map[string][]DeezerAlbum) (*DeezerClient, *[]string) {
 	t.Helper()
-	var requests atomic.Int32
+	var queries []string
 	c := newTestDeezerClient(t, func(w http.ResponseWriter, r *http.Request) {
-		requests.Add(1)
 		if r.URL.Path != "/search/album" {
 			http.NotFound(w, r)
 			return
 		}
-		json.NewEncoder(w).Encode(DeezerAlbumResponse{Data: results[r.URL.Query().Get("q")]})
+		q := r.URL.Query().Get("q")
+		queries = append(queries, q)
+		json.NewEncoder(w).Encode(DeezerAlbumResponse{Data: results[q]})
 	})
-	return c, &requests
+	return c, &queries
 }
 
 func TestGetAlbumImages(t *testing.T) {
 	other := testAlbum("Pathways", "The Birthday Massacre", "other.jpg")
 	right := testAlbum("Pathways", "Meltt", "meltt.jpg")
+	va := testAlbum("Pathways", "Various Artists", "va.jpg")
+	placeholder := testAlbum("Pathways", "Meltt", "https://cdn-images.dzcdn.net/images/cover/"+deezerPlaceholderHash+"/1000x1000.jpg")
 	emptyCover := testAlbum("Pathways", "Meltt", "")
 
 	tests := []struct {
 		name         string
-		artists      []string
+		queryArtists []string
+		matchArtists []string
 		album        string
 		results      map[string][]DeezerAlbum
 		want         string
-		wantRequests int32
+		wantQueries  []string
 	}{
 		{
-			name:         "plain artist and title match",
-			artists:      []string{"Meltt"},
+			name:         "single artist title+artist match",
+			queryArtists: []string{"Meltt"},
 			album:        "Pathways",
-			results:      map[string][]DeezerAlbum{"Meltt Pathways": {right}},
+			results:      map[string][]DeezerAlbum{"Pathways Meltt": {right}},
 			want:         "meltt.jpg",
-			wantRequests: 1,
+			wantQueries:  []string{"Pathways Meltt"},
 		},
 		{
-			name:         "title-only fallback skips other artists",
-			artists:      []string{"Meltt"},
+			name:         "multi-artist order: all artists, then each artist, then title only",
+			queryArtists: []string{"Alice", "Bob"},
 			album:        "Pathways",
-			results:      map[string][]DeezerAlbum{"Pathways": {other, testAlbum("Pathways", "Arise Roots", "x.jpg"), right}},
-			want:         "meltt.jpg",
-			wantRequests: 2,
-		},
-		{
-			name:         "returns error instead of another artist's album",
-			artists:      []string{"Meltt"},
-			album:        "Pathways",
-			results:      map[string][]DeezerAlbum{"Meltt Pathways": {other}, "Pathways": {other}},
+			results:      map[string][]DeezerAlbum{},
 			want:         "",
-			wantRequests: 2,
+			wantQueries:  []string{"Pathways Alice Bob", "Pathways Alice", "Pathways Bob", "Pathways"},
 		},
 		{
-			name:         "matches any artist ignoring case",
-			artists:      []string{"Someone Else", "meltt"},
+			name:         "matches via alias in matchArtists without adding alias to query string",
+			queryArtists: []string{"Meltt"},
+			matchArtists: []string{"Meltt", "Meltt Official"},
 			album:        "Pathways",
-			results:      map[string][]DeezerAlbum{"meltt Pathways": {testAlbum("PATHWAYS", "Meltt", "meltt.jpg")}},
+			results:      map[string][]DeezerAlbum{"Pathways Meltt": {testAlbum("Pathways", "Meltt Official", "meltt.jpg")}},
 			want:         "meltt.jpg",
-			wantRequests: 2,
+			wantQueries:  []string{"Pathways Meltt"},
 		},
 		{
-			name:         "skips matching album with empty cover_xl",
-			artists:      []string{"Meltt"},
+			name:         "title-only fallback matches Various Artists",
+			queryArtists: []string{"Meltt"},
 			album:        "Pathways",
-			results:      map[string][]DeezerAlbum{"Meltt Pathways": {emptyCover, right}},
+			results:      map[string][]DeezerAlbum{"Pathways": {other, va}},
+			want:         "va.jpg",
+			wantQueries:  []string{"Pathways Meltt", "Pathways"},
+		},
+		{
+			name:         "title-only fallback prefers listed artist over Various Artists",
+			queryArtists: []string{"Meltt"},
+			album:        "Pathways",
+			results:      map[string][]DeezerAlbum{"Pathways": {va, right}},
 			want:         "meltt.jpg",
-			wantRequests: 1,
+			wantQueries:  []string{"Pathways Meltt", "Pathways"},
+		},
+		{
+			name:         "returns ErrNotFound instead of unrelated artist",
+			queryArtists: []string{"Meltt"},
+			album:        "Pathways",
+			results:      map[string][]DeezerAlbum{"Pathways Meltt": {other}, "Pathways": {other}},
+			want:         "",
+			wantQueries:  []string{"Pathways Meltt", "Pathways"},
+		},
+		{
+			name:         "does not strip Deluxe edition suffix",
+			queryArtists: []string{"Tame Impala"},
+			album:        "Currents (Deluxe)",
+			results:      map[string][]DeezerAlbum{"Currents (Deluxe) Tame Impala": {testAlbum("Currents", "Tame Impala", "normal.jpg")}},
+			want:         "",
+			wantQueries:  []string{"Currents (Deluxe) Tame Impala", "Currents (Deluxe)"},
+		},
+		{
+			name:         "skips empty and placeholder cover_xl and falls back to cover_big",
+			queryArtists: []string{"Meltt"},
+			album:        "Pathways",
+			results: map[string][]DeezerAlbum{
+				"Pathways Meltt": {
+					emptyCover,
+					placeholder,
+					{Title: "Pathways", Artist: DeezerAlbumArtist{Name: "Meltt"}, CoverBig: "big.jpg"},
+				},
+			},
+			want:        "big.jpg",
+			wantQueries: []string{"Pathways Meltt"},
 		},
 		{
 			name:         "empty album makes no requests",
-			artists:      []string{"Meltt"},
+			queryArtists: []string{"Meltt"},
 			album:        "   ",
 			results:      map[string][]DeezerAlbum{},
 			want:         "",
-			wantRequests: 0,
-		},
-		{
-			name:         "empty artists make no requests",
-			artists:      []string{},
-			album:        "Pathways",
-			results:      map[string][]DeezerAlbum{},
-			want:         "",
-			wantRequests: 0,
-		},
-		{
-			name:         "whitespace-only artists make no requests",
-			artists:      []string{"", "   "},
-			album:        "Pathways",
-			results:      map[string][]DeezerAlbum{},
-			want:         "",
-			wantRequests: 0,
+			wantQueries:  nil,
 		},
 		{
 			name:         "deduplicates artists ignoring case",
-			artists:      []string{"Meltt", "meltt", "  MELTT  ", ""},
+			queryArtists: []string{"Meltt", "meltt", "  MELTT  ", ""},
 			album:        "Pathways",
 			results:      map[string][]DeezerAlbum{},
 			want:         "",
-			wantRequests: 2, // "Meltt Pathways" + "Pathways"
+			wantQueries:  []string{"Pathways Meltt", "Pathways"},
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			c, requests := newAlbumSearchClient(t, tt.results)
-			got, err := c.GetAlbumImages(context.Background(), tt.artists, tt.album)
+			c, queries := newAlbumSearchClient(t, tt.results)
+			got, err := c.GetAlbumImages(context.Background(), tt.queryArtists, tt.matchArtists, tt.album)
 			if got != tt.want {
 				t.Errorf("GetAlbumImages() = %q, want %q", got, tt.want)
 			}
 			if (err != nil) != (tt.want == "") {
 				t.Errorf("GetAlbumImages() error = %v, want error only when no image", err)
 			}
-			if gotReq := requests.Load(); gotReq != tt.wantRequests {
-				t.Errorf("GetAlbumImages() made %d requests, want %d", gotReq, tt.wantRequests)
+			if tt.want == "" && !errors.Is(err, ErrNotFound) {
+				t.Errorf("GetAlbumImages() error = %v, want ErrNotFound", err)
+			}
+			if !reflect.DeepEqual(*queries, tt.wantQueries) {
+				t.Errorf("GetAlbumImages() queries = %v, want %v", *queries, tt.wantQueries)
 			}
 		})
 	}
 }
 
-func TestDeezerQueueNon2xxReturnsError(t *testing.T) {
+func TestGetArtistImagesContinuesAndSkipsPlaceholders(t *testing.T) {
+	var seen []string
 	c := newTestDeezerClient(t, func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, "rate limited", http.StatusTooManyRequests)
+		q := r.URL.Query().Get("q")
+		seen = append(seen, q)
+		switch q {
+		case "EmptyArtist":
+			json.NewEncoder(w).Encode(DeezerArtistResponse{Data: nil})
+		case "RealArtist":
+			json.NewEncoder(w).Encode(DeezerArtistResponse{Data: []DeezerArtist{
+				{Name: "RealArtist", PictureXL: "https://cdn-images.dzcdn.net/images/artist/" + deezerPlaceholderHash + "/1000x1000.jpg"},
+				{Name: "RealArtist", PictureBig: "https://cdn-images.dzcdn.net/images/artist/abc/500x500.jpg"},
+			}})
+		}
 	})
 
-	_, err := c.GetAlbumImages(context.Background(), []string{"Meltt"}, "Pathways")
-	if err == nil {
-		t.Fatal("expected error for non-2xx response, got nil")
+	got, err := c.GetArtistImages(context.Background(), []string{"EmptyArtist", "RealArtist"})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
 	}
-	if !strings.Contains(err.Error(), "429") {
-		t.Errorf("expected 429 status in error, got %q", err.Error())
+	if got != "https://cdn-images.dzcdn.net/images/artist/abc/500x500.jpg" {
+		t.Fatalf("got %q, want fallback picture_big", got)
 	}
+	if !reflect.DeepEqual(seen, []string{"EmptyArtist", "RealArtist"}) {
+		t.Fatalf("queried %v, want [EmptyArtist RealArtist]", seen)
+	}
+}
+
+func TestDeezerAPIErrorClassificationAndGlobalCooldown(t *testing.T) {
+	t.Run("HTTP 200 JSON code 4 triggers ErrRateLimited and global cooldown", func(t *testing.T) {
+		var calls atomic.Int32
+		c := newTestDeezerClient(t, func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			json.NewEncoder(w).Encode(map[string]any{
+				"error": map[string]any{"type": "Exception", "message": "Quota limit exceeded", "code": 4},
+			})
+		})
+
+		_, err := c.GetAlbumImages(context.Background(), []string{"Tame Impala"}, nil, "Currents")
+		if !errors.Is(err, ErrRateLimited) {
+			t.Fatalf("expected ErrRateLimited, got %v", err)
+		}
+		if errors.Is(err, ErrNotFound) {
+			t.Fatalf("quota error must not be ErrNotFound")
+		}
+
+		// Subsequent call must short-circuit without hitting HTTP during cooldown.
+		_, err = c.GetAlbumImages(context.Background(), []string{"Other"}, nil, "Album")
+		if !errors.Is(err, ErrRateLimited) {
+			t.Fatalf("expected ErrRateLimited during cooldown, got %v", err)
+		}
+		if got := calls.Load(); got != 1 {
+			t.Fatalf("expected 1 HTTP call during cooldown, got %d", got)
+		}
+	})
+
+	t.Run("HTTP 200 JSON code 800 returns ErrNotFound", func(t *testing.T) {
+		c := newTestDeezerClient(t, func(w http.ResponseWriter, r *http.Request) {
+			json.NewEncoder(w).Encode(map[string]any{
+				"error": map[string]any{"type": "DataException", "message": "no data", "code": 800},
+			})
+		})
+
+		_, err := c.GetAlbumImages(context.Background(), []string{"Meltt"}, nil, "Pathways")
+		if !errors.Is(err, ErrNotFound) {
+			t.Fatalf("expected ErrNotFound, got %v", err)
+		}
+	})
+
+	t.Run("HTTP 429 returns ErrRateLimited", func(t *testing.T) {
+		c := newTestDeezerClient(t, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Retry-After", "120")
+			http.Error(w, "rate limited", http.StatusTooManyRequests)
+		})
+
+		_, err := c.GetAlbumImages(context.Background(), []string{"Meltt"}, nil, "Pathways")
+		if !errors.Is(err, ErrRateLimited) {
+			t.Fatalf("expected ErrRateLimited, got %v", err)
+		}
+		if !strings.Contains(err.Error(), "429") {
+			t.Errorf("expected 429 status in error, got %q", err.Error())
+		}
+	})
+
+	t.Run("invalid JSON returns transient error", func(t *testing.T) {
+		c := newTestDeezerClient(t, func(w http.ResponseWriter, r *http.Request) {
+			w.Write([]byte("<html>gateway error</html>"))
+		})
+
+		_, err := c.GetAlbumImages(context.Background(), []string{"Meltt"}, nil, "Pathways")
+		if err == nil || errors.Is(err, ErrNotFound) {
+			t.Fatalf("expected transient error, got %v", err)
+		}
+	})
+
+	t.Run("cancelled context sends no request", func(t *testing.T) {
+		var calls atomic.Int32
+		c := newTestDeezerClient(t, func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+		})
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		_, err := c.GetAlbumImages(ctx, []string{"Meltt"}, nil, "Pathways")
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled, got %v", err)
+		}
+		if calls.Load() != 0 {
+			t.Fatalf("expected 0 HTTP calls, got %d", calls.Load())
+		}
+	})
 }
 
 func TestDeezerAuthHeader(t *testing.T) {
@@ -176,7 +299,7 @@ func TestDeezerAuthHeader(t *testing.T) {
 		})
 		c.authHeader = "Bearer secret-key"
 
-		_, err := c.GetAlbumImages(context.Background(), []string{"Meltt"}, "Pathways")
+		_, err := c.GetAlbumImages(context.Background(), []string{"Meltt"}, nil, "Pathways")
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -192,7 +315,7 @@ func TestDeezerAuthHeader(t *testing.T) {
 			json.NewEncoder(w).Encode(DeezerAlbumResponse{Data: []DeezerAlbum{testAlbum("Pathways", "Meltt", "meltt.jpg")}})
 		})
 
-		_, err := c.GetAlbumImages(context.Background(), []string{"Meltt"}, "Pathways")
+		_, err := c.GetAlbumImages(context.Background(), []string{"Meltt"}, nil, "Pathways")
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}

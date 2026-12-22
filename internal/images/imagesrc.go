@@ -1,18 +1,33 @@
-// package imagesrc defines interfaces for album and artist image providers
+// Package images defines album and artist image providers and shared image download helpers.
 package images
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/gabehf/koito/internal/logger"
 	"github.com/google/uuid"
 )
 
+var (
+	// ErrNotFound indicates no enabled image provider had an image for the entity.
+	ErrNotFound = errors.New("image not found")
+	// ErrRateLimited indicates a provider rejected requests due to quota/rate limiting.
+	ErrRateLimited = errors.New("image provider rate limited")
+	// ErrPermanentImageError indicates a resolved image URL is permanently unusable (404/410/non-image).
+	ErrPermanentImageError = errors.New("image permanently unavailable")
+)
+
+var sharedHTTPClient = &http.Client{Timeout: 10 * time.Second}
+
 type ImageSource struct {
+	userAgent       string
 	deezerEnabled   bool
 	deezerC         *DeezerClient
 	subsonicEnabled bool
@@ -21,6 +36,7 @@ type ImageSource struct {
 	lastfmC         *LastFMClient
 	caaEnabled      bool
 }
+
 type ImageSourceOpts struct {
 	UserAgent      string
 	EnableCAA      bool
@@ -38,7 +54,11 @@ type ArtistImageOpts struct {
 }
 
 type AlbumImageOpts struct {
-	Artists           []string
+	// Artists holds canonical artist names used to build search queries.
+	Artists []string
+	// MatchArtists holds all acceptable artist names/aliases for matching responses.
+	// Defaults to Artists when empty.
+	MatchArtists      []string
 	Album             string
 	ReleaseMbzID      *uuid.UUID
 	ReleaseGroupMbzID *uuid.UUID
@@ -46,9 +66,10 @@ type AlbumImageOpts struct {
 
 const caaBaseUrl = "https://coverartarchive.org"
 
-// all functions are no-op if no providers are enabled
+// Initialize configures enabled image providers once at startup.
 func Initialize(opts ImageSourceOpts) {
 	once.Do(func() {
+		imgsrc.userAgent = opts.UserAgent
 		if opts.EnableCAA {
 			imgsrc.caaEnabled = true
 		}
@@ -68,112 +89,210 @@ func Initialize(opts ImageSourceOpts) {
 }
 
 func Shutdown() {
-	imgsrc.deezerC.Shutdown()
+	if imgsrc.deezerC != nil {
+		imgsrc.deezerC.Shutdown()
+	}
+	if imgsrc.subsonicC != nil && imgsrc.subsonicC.requestQueue != nil {
+		imgsrc.subsonicC.requestQueue.Shutdown()
+	}
+	if imgsrc.lastfmC != nil && imgsrc.lastfmC.requestQueue != nil {
+		imgsrc.lastfmC.requestQueue.Shutdown()
+	}
+}
+
+func recordTransientErr(current, next error) error {
+	if next == nil || errors.Is(next, ErrNotFound) {
+		return current
+	}
+	if errors.Is(next, ErrRateLimited) || current == nil {
+		return next
+	}
+	return current
 }
 
 func GetArtistImage(ctx context.Context, opts ArtistImageOpts) (string, error) {
 	l := logger.FromContext(ctx)
 	if !imgsrc.deezerEnabled && !imgsrc.subsonicEnabled && !imgsrc.lastfmEnabled {
 		l.Warn().Msg("GetArtistImage: No image providers are enabled")
-		return "", nil
+		return "", ErrNotFound
 	}
+	if len(opts.Aliases) == 0 {
+		return "", ErrNotFound
+	}
+
+	var transientErr error
 	if imgsrc.subsonicEnabled {
 		img, err := imgsrc.subsonicC.GetArtistImage(ctx, opts.MBID, opts.Aliases[0])
 		if err != nil {
-			l.Debug().Err(err).Msg("GetArtistImage: Could not find artist image from Subsonic")
+			l.Debug().Err(err).Msg("GetArtistImage: Subsonic lookup failed")
+			transientErr = recordTransientErr(transientErr, err)
 		} else if img != "" {
 			return img, nil
 		}
-	} else {
-		l.Debug().Msg("GetArtistImage: Subsonic image fetching is disabled")
 	}
 	if imgsrc.deezerEnabled {
 		img, err := imgsrc.deezerC.GetArtistImages(ctx, opts.Aliases)
 		if err != nil {
-			l.Debug().Err(err).Msg("GetArtistImage: Could not find artist image from Deezer")
+			l.Debug().Err(err).Msg("GetArtistImage: Deezer lookup failed")
+			transientErr = recordTransientErr(transientErr, err)
 		} else if img != "" {
 			return img, nil
 		}
-	} else {
-		l.Debug().Msg("GetArtistImage: Deezer image fetching is disabled")
 	}
 	if imgsrc.lastfmEnabled {
 		img, err := imgsrc.lastfmC.GetArtistImage(ctx, opts.MBID, opts.Aliases[0])
 		if err != nil {
-			l.Debug().Err(err).Msg("GetArtistImage: Could not find artist image from LastFM")
+			l.Debug().Err(err).Msg("GetArtistImage: LastFM lookup failed")
+			transientErr = recordTransientErr(transientErr, err)
 		} else if img != "" {
 			return img, nil
 		}
-	} else {
-		l.Debug().Msg("GetArtistImage: LastFM image fetching is disabled")
 	}
-	return "", nil
+
+	if transientErr != nil {
+		return "", transientErr
+	}
+	return "", ErrNotFound
 }
 
 func GetAlbumImage(ctx context.Context, opts AlbumImageOpts) (string, error) {
 	l := logger.FromContext(ctx)
-	if imgsrc.subsonicEnabled {
+	if !imgsrc.subsonicEnabled && !imgsrc.caaEnabled && !imgsrc.lastfmEnabled && !imgsrc.deezerEnabled {
+		l.Warn().Msg("GetAlbumImage: No image providers are enabled")
+		return "", ErrNotFound
+	}
+
+	var transientErr error
+	if imgsrc.subsonicEnabled && len(opts.Artists) > 0 {
 		img, err := imgsrc.subsonicC.GetAlbumImage(ctx, opts.ReleaseMbzID, opts.Artists[0], opts.Album)
 		if err != nil {
-			l.Debug().Err(err).Msg("GetAlbumImage: Could not find artist image from Subsonic")
-		}
-		if img != "" {
+			l.Debug().Err(err).Msg("GetAlbumImage: Subsonic lookup failed")
+			transientErr = recordTransientErr(transientErr, err)
+		} else if img != "" {
 			return img, nil
 		}
-		l.Debug().Msg("Could not find album cover from Subsonic")
 	}
 	if imgsrc.caaEnabled {
-		l.Debug().Msg("Attempting to find album image from CoverArtArchive")
-		if opts.ReleaseMbzID != nil && *opts.ReleaseMbzID != uuid.Nil {
-			url := fmt.Sprintf(caaBaseUrl+"/release/%s/front", opts.ReleaseMbzID.String())
-			resp, err := http.DefaultClient.Head(url)
-			if err != nil {
-				l.Debug().Err(err).Msg("GetAlbumImage: Could not find artist image from CoverArtArchive with Release MBID")
-			} else {
-				if resp.StatusCode == 200 {
-					return url, nil
-				} else {
-					l.Debug().Int("status", resp.StatusCode).Msg("GetAlbumImage: Got non-OK response from CoverArtArchive")
-				}
-			}
-		}
-		if opts.ReleaseGroupMbzID != nil && *opts.ReleaseGroupMbzID != uuid.Nil {
-			url := fmt.Sprintf(caaBaseUrl+"/release-group/%s/front", opts.ReleaseGroupMbzID.String())
-			resp, err := http.DefaultClient.Head(url)
-			if err != nil {
-				l.Debug().Err(err).Msg("GetAlbumImage: Could not find artist image from CoverArtArchive with Release Group MBID")
-			}
-			if resp.StatusCode == 200 {
-				return url, nil
-			}
-		}
-	}
-	if imgsrc.lastfmEnabled {
-		img, err := imgsrc.lastfmC.GetAlbumImage(ctx, opts.ReleaseMbzID, opts.Artists[0], opts.Album)
+		img, err := fetchCAAAlbumImage(ctx, opts.ReleaseMbzID, opts.ReleaseGroupMbzID)
 		if err != nil {
-			l.Debug().Err(err).Msg("GetAlbumImage: Could not find artist image from Subsonic")
-		}
-		if img != "" {
+			transientErr = recordTransientErr(transientErr, err)
+		} else if img != "" {
 			return img, nil
 		}
-		l.Debug().Msg("Could not find album cover from Subsonic")
+	}
+	if imgsrc.lastfmEnabled && len(opts.Artists) > 0 {
+		img, err := imgsrc.lastfmC.GetAlbumImage(ctx, opts.ReleaseMbzID, opts.Artists[0], opts.Album)
+		if err != nil {
+			l.Debug().Err(err).Msg("GetAlbumImage: LastFM lookup failed")
+			transientErr = recordTransientErr(transientErr, err)
+		} else if img != "" {
+			return img, nil
+		}
 	}
 	if imgsrc.deezerEnabled {
-		l.Debug().Msg("Attempting to find album image from Deezer")
-		img, err := imgsrc.deezerC.GetAlbumImages(ctx, opts.Artists, opts.Album)
+		img, err := imgsrc.deezerC.GetAlbumImages(ctx, opts.Artists, opts.MatchArtists, opts.Album)
 		if err != nil {
-			l.Debug().Err(err).Msg("GetAlbumImage: Could not find artist image from Deezer")
-			return "", err
+			l.Debug().Err(err).Msg("GetAlbumImage: Deezer lookup failed")
+			transientErr = recordTransientErr(transientErr, err)
+		} else if img != "" {
+			return img, nil
 		}
-		return img, nil
 	}
-	l.Warn().Msg("GetAlbumImage: No image providers are enabled")
-	return "", nil
+
+	if transientErr != nil {
+		return "", transientErr
+	}
+	return "", ErrNotFound
 }
 
-// ValidateImageURL checks if the URL points to a valid image by performing a HEAD request.
-func ValidateImageURL(url string) error {
-	resp, err := http.Head(url)
+func fetchCAAAlbumImage(ctx context.Context, releaseID, releaseGroupID *uuid.UUID) (string, error) {
+	l := logger.FromContext(ctx)
+	candidates := make([]string, 0, 2)
+	if releaseID != nil && *releaseID != uuid.Nil {
+		candidates = append(candidates, fmt.Sprintf("%s/release/%s/front", caaBaseUrl, releaseID.String()))
+	}
+	if releaseGroupID != nil && *releaseGroupID != uuid.Nil {
+		candidates = append(candidates, fmt.Sprintf("%s/release-group/%s/front", caaBaseUrl, releaseGroupID.String()))
+	}
+
+	var transientErr error
+	for _, target := range candidates {
+		req, err := newImageRequest(ctx, http.MethodHead, target)
+		if err != nil {
+			return "", err
+		}
+		resp, err := sharedHTTPClient.Do(req)
+		if err != nil {
+			l.Debug().Err(err).Str("url", target).Msg("GetAlbumImage: CoverArtArchive request failed")
+			transientErr = recordTransientErr(transientErr, err)
+			continue
+		}
+		resp.Body.Close()
+
+		if resp.StatusCode == http.StatusOK {
+			return target, nil
+		}
+		l.Debug().Int("status", resp.StatusCode).Str("url", target).Msg("GetAlbumImage: CoverArtArchive returned non-OK")
+		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
+			transientErr = recordTransientErr(transientErr, fmt.Errorf("CoverArtArchive status %d", resp.StatusCode))
+		}
+	}
+	if transientErr != nil {
+		return "", transientErr
+	}
+	return "", ErrNotFound
+}
+
+func newImageRequest(ctx context.Context, method, rawURL string) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, method, rawURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	if imgsrc.userAgent != "" {
+		req.Header.Set("User-Agent", imgsrc.userAgent)
+	}
+	return req, nil
+}
+
+// FetchImage performs a single GET request and validates status and Content-Type.
+// Returns ErrPermanentImageError for 404/410/non-image responses and ErrRateLimited for 429.
+func FetchImage(ctx context.Context, rawURL string) (io.ReadCloser, error) {
+	req, err := newImageRequest(ctx, http.MethodGet, rawURL)
+	if err != nil {
+		return nil, fmt.Errorf("FetchImage: %w", err)
+	}
+	resp, err := sharedHTTPClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("FetchImage: %w", err)
+	}
+
+	if resp.StatusCode != http.StatusOK {
+		resp.Body.Close()
+		switch {
+		case resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone:
+			return nil, fmt.Errorf("FetchImage: status %d: %w", resp.StatusCode, ErrPermanentImageError)
+		case resp.StatusCode == http.StatusTooManyRequests:
+			return nil, fmt.Errorf("FetchImage: status %d: %w", resp.StatusCode, ErrRateLimited)
+		default:
+			return nil, fmt.Errorf("FetchImage: unexpected status %s", resp.Status)
+		}
+	}
+
+	contentType := resp.Header.Get("Content-Type")
+	if !strings.HasPrefix(contentType, "image/") {
+		resp.Body.Close()
+		return nil, fmt.Errorf("FetchImage: content type %q: %w", contentType, ErrPermanentImageError)
+	}
+	return resp.Body, nil
+}
+
+// ValidateImageURL checks that rawURL points to a valid image via a HEAD request.
+func ValidateImageURL(rawURL string) error {
+	req, err := newImageRequest(context.Background(), http.MethodHead, rawURL)
+	if err != nil {
+		return fmt.Errorf("ValidateImageURL: %w", err)
+	}
+	resp, err := sharedHTTPClient.Do(req)
 	if err != nil {
 		return fmt.Errorf("ValidateImageURL: http.Head: %w", err)
 	}
@@ -182,11 +301,9 @@ func ValidateImageURL(url string) error {
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("ValidateImageURL: HEAD request failed, status code: %d", resp.StatusCode)
 	}
-
 	contentType := resp.Header.Get("Content-Type")
 	if !strings.HasPrefix(contentType, "image/") {
 		return fmt.Errorf("ValidateImageURL: URL does not point to an image, content type: %s", contentType)
 	}
-
 	return nil
 }

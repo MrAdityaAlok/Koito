@@ -8,64 +8,96 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	"github.com/gabehf/koito/internal/cfg"
 	"github.com/gabehf/koito/internal/logger"
 	"github.com/gabehf/koito/internal/utils"
 	"github.com/gabehf/koito/queue"
+	"github.com/rs/zerolog"
 )
-
-type DeezerClient struct {
-	url          string
-	authHeader   string
-	userAgent    string
-	requestQueue *queue.RequestQueue
-}
-
-type DeezerAlbumResponse struct {
-	Data []DeezerAlbum `json:"data"`
-}
-type DeezerAlbum struct {
-	Title    string            `json:"title"`
-	Artist   DeezerAlbumArtist `json:"artist"`
-	CoverXL  string            `json:"cover_xl"`
-	CoverSm  string            `json:"cover_small"`
-	CoverMd  string            `json:"cover_medium"`
-	CoverBig string            `json:"cover_big"`
-}
-type DeezerAlbumArtist struct {
-	Name string `json:"name"`
-}
-type DeezerArtistResponse struct {
-	Data []DeezerArtist `json:"data"`
-}
-type DeezerArtist struct {
-	Name       string `json:"name"`
-	PictureXL  string `json:"picture_xl"`
-	PictureSm  string `json:"picture_small"`
-	PictureMd  string `json:"picture_medium"`
-	PictureBig string `json:"picture_big"`
-}
 
 const (
 	deezerBaseUrl       = "https://api.deezer.com"
 	albumImageEndpoint  = "/search/album?q=%s"
 	artistImageEndpoint = "/search/artist?q=%s"
+
+	// MD5 of empty string; Deezer CDN uses this hash when no real image exists.
+	deezerPlaceholderHash    = "d41d8cd98f00b204e9800998ecf8427e"
+	defaultRateLimitCooldown = 60 * time.Second
+	maxLoggedBodyBytes       = 8 * 1024
 )
 
+type DeezerClient struct {
+	url           string
+	authHeader    string
+	userAgent     string
+	requestQueue  *queue.RequestQueue
+	cooldownUntil atomic.Int64 // unix nanos; global cooldown on quota/429 errors
+	now           func() time.Time
+}
+
+type DeezerAPIError struct {
+	Type    string `json:"type"`
+	Message string `json:"message"`
+	Code    int    `json:"code"`
+}
+
+type deezerEnvelope interface {
+	apiError() *DeezerAPIError
+}
+
+type DeezerAlbumResponse struct {
+	Data  []DeezerAlbum   `json:"data"`
+	Error *DeezerAPIError `json:"error,omitempty"`
+}
+
+func (r *DeezerAlbumResponse) apiError() *DeezerAPIError { return r.Error }
+
+type DeezerAlbum struct {
+	Title    string            `json:"title"`
+	Artist   DeezerAlbumArtist `json:"artist"`
+	CoverXL  string            `json:"cover_xl"`
+	CoverBig string            `json:"cover_big"`
+	CoverMd  string            `json:"cover_medium"`
+	CoverSm  string            `json:"cover_small"`
+}
+
+type DeezerAlbumArtist struct {
+	Name string `json:"name"`
+}
+
+type DeezerArtistResponse struct {
+	Data  []DeezerArtist  `json:"data"`
+	Error *DeezerAPIError `json:"error,omitempty"`
+}
+
+func (r *DeezerArtistResponse) apiError() *DeezerAPIError { return r.Error }
+
+type DeezerArtist struct {
+	Name       string `json:"name"`
+	PictureXL  string `json:"picture_xl"`
+	PictureBig string `json:"picture_big"`
+	PictureMd  string `json:"picture_medium"`
+	PictureSm  string `json:"picture_small"`
+}
+
 func NewDeezerClient() *DeezerClient {
-	ret := new(DeezerClient)
+	ret := &DeezerClient{
+		url:          deezerBaseUrl,
+		userAgent:    cfg.UserAgent(),
+		requestQueue: queue.NewRequestQueue(2, 2),
+		now:          time.Now,
+	}
 	if customUrl := cfg.DeezerApiUrl(); customUrl != "" {
 		ret.url = customUrl
 		if apiKey := cfg.DeezerApiKey(); apiKey != "" {
 			ret.authHeader = "Bearer " + apiKey
 		}
-	} else {
-		ret.url = deezerBaseUrl
 	}
-	ret.userAgent = cfg.UserAgent()
-	ret.requestQueue = queue.NewRequestQueue(5, 5)
 	return ret
 }
 
@@ -73,163 +105,342 @@ func (c *DeezerClient) Shutdown() {
 	c.requestQueue.Shutdown()
 }
 
-func (c *DeezerClient) queue(ctx context.Context, req *http.Request) ([]byte, error) {
-	l := logger.FromContext(ctx)
+func (c *DeezerClient) currentTime() time.Time {
+	if c.now != nil {
+		return c.now()
+	}
+	return time.Now()
+}
+
+func (c *DeezerClient) inCooldown() bool {
+	until := c.cooldownUntil.Load()
+	return until > 0 && c.currentTime().UnixNano() < until
+}
+
+func (c *DeezerClient) setCooldown(d time.Duration) {
+	if d <= 0 {
+		d = defaultRateLimitCooldown
+	}
+	target := c.currentTime().Add(d).UnixNano()
+	for {
+		cur := c.cooldownUntil.Load()
+		if cur >= target || c.cooldownUntil.CompareAndSwap(cur, target) {
+			return
+		}
+	}
+}
+
+func (c *DeezerClient) doRequest(ctx context.Context, req *http.Request) (int, []byte, http.Header, error) {
 	req.Header.Set("User-Agent", c.userAgent)
 	req.Header.Set("Accept", "application/json")
 	if c.authHeader != "" {
 		req.Header.Set("Authorization", c.authHeader)
 	}
 
-	resultChan := c.requestQueue.Enqueue(func(client *http.Client, done chan<- queue.RequestResult) {
+	var status int
+	var headers http.Header
+	resultChan := c.requestQueue.Enqueue(ctx, func(client *http.Client, done chan<- queue.RequestResult) {
 		resp, err := client.Do(req)
 		if err != nil {
-			l.Debug().Err(err).Str("url", req.RequestURI).Msg("Failed to contact ImageSrc")
 			done <- queue.RequestResult{Err: err}
 			return
 		}
 		defer resp.Body.Close()
-		if resp.StatusCode >= 300 || resp.StatusCode < 200 {
-			err = fmt.Errorf("received non-ok status from Deezer: %s", resp.Status)
-			done <- queue.RequestResult{Body: nil, Err: err}
-			return
-		}
-
+		status = resp.StatusCode
+		headers = resp.Header.Clone()
 		body, err := io.ReadAll(resp.Body)
 		done <- queue.RequestResult{Body: body, Err: err}
 	})
 
-	result := <-resultChan
-	return result.Body, result.Err
+	select {
+	case <-ctx.Done():
+		return 0, nil, nil, ctx.Err()
+	case result := <-resultChan:
+		return status, result.Body, headers, result.Err
+	}
 }
 
-func (c *DeezerClient) getEntity(ctx context.Context, endpoint string, result any) error {
+func (c *DeezerClient) getEntity(ctx context.Context, endpoint string, result deezerEnvelope) error {
 	l := logger.FromContext(ctx)
-	url := c.url + endpoint
-	l.Debug().Msgf("Sending request to ImageSrc: GET %s", url)
-	req, err := http.NewRequest("GET", url, nil)
-	if err != nil {
-		return fmt.Errorf("getEntity: %w", err)
+	if c.inCooldown() {
+		l.Debug().Str("endpoint", endpoint).Msg("Deezer: skipping request during rate-limit cooldown")
+		return fmt.Errorf("deezer cooldown active: %w", ErrRateLimited)
 	}
-	l.Debug().Msg("Adding ImageSrc request to queue")
-	body, err := c.queue(ctx, req)
+
+	fullURL := c.url + endpoint
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fullURL, nil)
 	if err != nil {
-		l.Err(err).Msg("Deezer request failed")
 		return fmt.Errorf("getEntity: %w", err)
 	}
 
-	err = json.Unmarshal(body, result)
+	start := c.currentTime()
+	status, body, headers, err := c.doRequest(ctx, req)
+	elapsedMs := c.currentTime().Sub(start).Milliseconds()
 	if err != nil {
-		l.Err(err).Msg("Failed to unmarshal Deezer response")
+		l.Warn().Err(err).Str("url", fullURL).Int64("elapsed_ms", elapsedMs).Msg("Deezer request failed")
 		return fmt.Errorf("getEntity: %w", err)
 	}
 
+	l.Debug().
+		Str("method", http.MethodGet).
+		Str("url", fullURL).
+		Int("status", status).
+		Int64("elapsed_ms", elapsedMs).
+		Str("body", truncateForLog(body)).
+		Msg("Deezer response")
+
+	if status == http.StatusTooManyRequests {
+		c.setCooldown(parseRetryAfter(headers.Get("Retry-After"), c.currentTime()))
+		l.Warn().Int("status", status).Str("url", fullURL).Msg("Deezer rate limited")
+		return fmt.Errorf("deezer HTTP %d: %w", status, ErrRateLimited)
+	}
+	if status == http.StatusNotFound {
+		return fmt.Errorf("deezer HTTP 404: %w", ErrNotFound)
+	}
+	if status < 200 || status >= 300 {
+		l.Warn().Int("status", status).Str("url", fullURL).Msg("Deezer non-OK response")
+		return fmt.Errorf("received non-ok status from Deezer: %d", status)
+	}
+
+	if err := json.Unmarshal(body, result); err != nil {
+		l.Warn().Err(err).Str("url", fullURL).Msg("Failed to unmarshal Deezer response")
+		return fmt.Errorf("getEntity: decode: %w", err)
+	}
+
+	if apiErr := result.apiError(); apiErr != nil {
+		classified := c.classifyAPIError(apiErr)
+		l.Warn().Int("code", apiErr.Code).Str("type", apiErr.Type).Str("message", apiErr.Message).Str("url", fullURL).Msg("Deezer API error")
+		return classified
+	}
 	return nil
 }
 
-// Deezer behavior is that it serves a default image when it can't find one for an artist, so
-// this function will just download the default image thinking that it is an actual artist image.
-// I don't know how to fix this yet.
-func (c *DeezerClient) GetArtistImages(ctx context.Context, aliases []string) (string, error) {
-	l := logger.FromContext(ctx)
-	resp := new(DeezerArtistResponse)
-
-	aliasesUniq := utils.UniqueIgnoringCase(aliases)
-	aliasesAscii := utils.RemoveNonAscii(aliasesUniq)
-
-	// Deezer very often uses romanized names for foreign artists, so check those first
-	for _, a := range aliasesAscii {
-		err := c.getEntity(ctx, fmt.Sprintf(artistImageEndpoint, url.QueryEscape(fmt.Sprintf("%s", a))), resp)
-		if err != nil {
-			return "", fmt.Errorf("GetArtistImages: %w", err)
-		}
-		if len(resp.Data) < 1 {
-			return "", errors.New("GetArtistImages: artist image not found")
-		}
-		for _, v := range resp.Data {
-			if strings.EqualFold(v.Name, a) {
-				img := v.PictureXL
-				l.Debug().Msgf("Found artist images for %s: %v", a, img)
-				return img, nil
-			}
-		}
+func (c *DeezerClient) classifyAPIError(apiErr *DeezerAPIError) error {
+	switch apiErr.Code {
+	case 4, 700:
+		// 4 = Quota limit exceeded, 700 = Service busy
+		c.setCooldown(defaultRateLimitCooldown)
+		return fmt.Errorf("deezer api error %d (%s): %w", apiErr.Code, apiErr.Message, ErrRateLimited)
+	case 800:
+		// 800 = Data not found
+		return fmt.Errorf("deezer api error %d (%s): %w", apiErr.Code, apiErr.Message, ErrNotFound)
+	default:
+		return fmt.Errorf("deezer api error %d (%s): %s", apiErr.Code, apiErr.Type, apiErr.Message)
 	}
-
-	// if no romanized name exists or couldn't be found, check the rest
-	for _, a := range utils.RemoveInBoth(aliasesUniq, aliasesAscii) {
-		err := c.getEntity(ctx, fmt.Sprintf(artistImageEndpoint, url.QueryEscape(fmt.Sprintf("%s", a))), resp)
-		if err != nil {
-			return "", fmt.Errorf("GetArtistImages: %w", err)
-		}
-		if len(resp.Data) < 1 {
-			return "", errors.New("GetArtistImages: artist image not found")
-		}
-		for _, v := range resp.Data {
-			if strings.EqualFold(v.Name, a) {
-				img := v.PictureXL
-				l.Debug().Msgf("Found artist images for %s: %v", a, img)
-				return img, nil
-			}
-		}
-	}
-	return "", errors.New("GetArtistImages: artist image not found")
 }
 
-func (c *DeezerClient) GetAlbumImages(ctx context.Context, artists []string, album string) (string, error) {
-	album = strings.TrimSpace(album)
-	if album == "" {
-		return "", errors.New("GetAlbumImages: album image not found")
-	}
-
-	var filteredArtists []string
-	for _, artist := range artists {
-		if a := strings.TrimSpace(artist); a != "" {
-			filteredArtists = append(filteredArtists, a)
-		}
-	}
-	filteredArtists = utils.UniqueIgnoringCase(filteredArtists)
-	if len(filteredArtists) == 0 {
-		return "", errors.New("GetAlbumImages: album image not found")
-	}
-
+func (c *DeezerClient) GetArtistImages(ctx context.Context, aliases []string) (string, error) {
 	l := logger.FromContext(ctx)
-	l.Debug().Msgf("Finding album image for %s from artist(s) %v", album, filteredArtists)
-
-	// Deezer's field filters (artist:"..." album:"...") miss many albums, so search with a plain
-	// query. Only an album whose title and artist both match is used, as many albums share a title.
-	queries := make([]string, 0, len(filteredArtists)+1)
-	for _, artist := range filteredArtists {
-		queries = append(queries, artist+" "+album)
+	ordered := orderArtistAliases(aliases)
+	if len(ordered) == 0 {
+		return "", fmt.Errorf("GetArtistImages: %w", ErrNotFound)
 	}
-	queries = append(queries, album)
 
-	for _, q := range queries {
-		resp := new(DeezerAlbumResponse)
-		err := c.getEntity(ctx, fmt.Sprintf(albumImageEndpoint, url.QueryEscape(q)), resp)
+	for _, a := range ordered {
+		resp := new(DeezerArtistResponse)
+		err := c.getEntity(ctx, fmt.Sprintf(artistImageEndpoint, url.QueryEscape(a)), resp)
 		if err != nil {
-			return "", fmt.Errorf("GetAlbumImages: %w", err)
+			if errors.Is(err, ErrNotFound) {
+				continue
+			}
+			return "", fmt.Errorf("GetArtistImages: %w", err)
 		}
-		if img := matchDeezerAlbum(resp.Data, filteredArtists, album); img != "" {
-			l.Debug().Msgf("Found album images for %s: %v", album, img)
+		if img := matchDeezerArtist(l, resp.Data, a); img != "" {
 			return img, nil
 		}
 	}
-
-	return "", errors.New("GetAlbumImages: album image not found")
+	return "", fmt.Errorf("GetArtistImages: %w", ErrNotFound)
 }
 
-// matchDeezerAlbum returns the cover of the first album titled album by one of artists
-// with a non-empty XL cover URL.
-func matchDeezerAlbum(albums []DeezerAlbum, artists []string, album string) string {
-	for _, v := range albums {
-		if v.CoverXL == "" || !strings.EqualFold(v.Title, album) {
-			continue
-		}
-		for _, artist := range artists {
-			if strings.EqualFold(v.Artist.Name, artist) {
-				return v.CoverXL
+func (c *DeezerClient) GetAlbumImages(ctx context.Context, queryArtists, matchArtists []string, album string) (string, error) {
+	album = strings.TrimSpace(album)
+	if album == "" {
+		return "", fmt.Errorf("GetAlbumImages: %w", ErrNotFound)
+	}
+
+	qArtists := cleanUniqueStrings(queryArtists)
+	if len(qArtists) == 0 {
+		return "", fmt.Errorf("GetAlbumImages: %w", ErrNotFound)
+	}
+	mArtists := cleanUniqueStrings(matchArtists)
+	if len(mArtists) == 0 {
+		mArtists = qArtists
+	}
+
+	l := logger.FromContext(ctx)
+	queries := albumSearchQueries(qArtists, album)
+	for _, sq := range queries {
+		resp := new(DeezerAlbumResponse)
+		err := c.getEntity(ctx, fmt.Sprintf(albumImageEndpoint, url.QueryEscape(sq.query)), resp)
+		if err != nil {
+			if errors.Is(err, ErrNotFound) {
+				continue
 			}
+			return "", fmt.Errorf("GetAlbumImages: %w", err)
+		}
+		if img := matchDeezerAlbum(l, resp.Data, mArtists, album, sq.allowVarious); img != "" {
+			return img, nil
 		}
 	}
+	return "", fmt.Errorf("GetAlbumImages: %w", ErrNotFound)
+}
+
+type albumQuery struct {
+	query        string
+	allowVarious bool
+}
+
+// albumSearchQueries returns deduplicated queries in strict order:
+// 1. title + all canonical artists (when >1 artist)
+// 2. title + each canonical artist
+// 3. title only (allows "Various Artists" fallback when matching)
+func albumSearchQueries(artists []string, album string) []albumQuery {
+	out := make([]albumQuery, 0, len(artists)+2)
+	seen := make(map[string]struct{}, len(artists)+2)
+	add := func(q string, allowVarious bool) {
+		key := normalizeMatchText(q)
+		if key == "" {
+			return
+		}
+		if _, ok := seen[key]; ok {
+			return
+		}
+		seen[key] = struct{}{}
+		out = append(out, albumQuery{query: q, allowVarious: allowVarious})
+	}
+
+	if len(artists) > 1 {
+		add(album+" "+strings.Join(artists, " "), false)
+	}
+	for _, a := range artists {
+		add(album+" "+a, false)
+	}
+	add(album, true)
+	return out
+}
+
+func matchDeezerArtist(l *zerolog.Logger, artists []DeezerArtist, target string) string {
+	normTarget := normalizeMatchText(target)
+	for _, v := range artists {
+		if normalizeMatchText(v.Name) != normTarget {
+			l.Debug().Str("candidate", v.Name).Str("target", target).Str("reason", "name_mismatch").Msg("Deezer artist skipped")
+			continue
+		}
+		if img := selectBestDeezerImage(v.PictureXL, v.PictureBig, v.PictureMd, v.PictureSm); img != "" {
+			l.Debug().Str("artist", target).Str("image", img).Msg("Deezer artist matched")
+			return img
+		}
+		l.Debug().Str("candidate", v.Name).Str("reason", "empty_or_placeholder").Msg("Deezer artist skipped")
+	}
 	return ""
+}
+
+// matchDeezerAlbum requires exact normalized title equality (no edition stripping)
+// and prefers matching any artist in matchArtists over "Various Artists".
+func matchDeezerAlbum(l *zerolog.Logger, albums []DeezerAlbum, matchArtists []string, album string, allowVarious bool) string {
+	normAlbum := normalizeMatchText(album)
+	normArtists := make([]string, len(matchArtists))
+	for i, a := range matchArtists {
+		normArtists[i] = normalizeMatchText(a)
+	}
+
+	variousMatch := ""
+	for _, v := range albums {
+		if normalizeMatchText(v.Title) != normAlbum {
+			l.Debug().Str("candidate", v.Title).Str("target", album).Str("reason", "title_mismatch").Msg("Deezer album skipped")
+			continue
+		}
+		img := selectBestDeezerImage(v.CoverXL, v.CoverBig, v.CoverMd, v.CoverSm)
+		if img == "" {
+			l.Debug().Str("candidate", v.Title).Str("artist", v.Artist.Name).Str("reason", "empty_or_placeholder").Msg("Deezer album skipped")
+			continue
+		}
+		candArtist := normalizeMatchText(v.Artist.Name)
+		if containsString(normArtists, candArtist) {
+			l.Debug().Str("album", album).Str("artist", v.Artist.Name).Str("image", img).Msg("Deezer album matched")
+			return img
+		}
+		if allowVarious && candArtist == "various artists" && variousMatch == "" {
+			variousMatch = img
+			continue
+		}
+		l.Debug().Str("candidate", v.Title).Str("artist", v.Artist.Name).Str("reason", "artist_mismatch").Msg("Deezer album skipped")
+	}
+	if variousMatch != "" {
+		l.Debug().Str("album", album).Str("artist", "Various Artists").Str("image", variousMatch).Msg("Deezer album matched")
+	}
+	return variousMatch
+}
+
+func selectBestDeezerImage(urls ...string) string {
+	for _, u := range urls {
+		u = strings.TrimSpace(u)
+		if u == "" || isDeezerPlaceholder(u) {
+			continue
+		}
+		return u
+	}
+	return ""
+}
+
+func isDeezerPlaceholder(rawURL string) bool {
+	return strings.Contains(strings.ToLower(rawURL), deezerPlaceholderHash)
+}
+
+func normalizeMatchText(s string) string {
+	s = strings.NewReplacer(
+		"\u2013", "-", // en dash
+		"\u2014", "-", // em dash
+		"\u2018", "'", // left single quote
+		"\u2019", "'", // right single quote
+	).Replace(s)
+	return strings.ToLower(strings.Join(strings.Fields(s), " "))
+}
+
+func orderArtistAliases(aliases []string) []string {
+	cleaned := cleanUniqueStrings(aliases)
+	ascii := utils.RemoveNonAscii(cleaned)
+	return append(ascii, utils.RemoveInBoth(cleaned, ascii)...)
+}
+
+func cleanUniqueStrings(values []string) []string {
+	filtered := make([]string, 0, len(values))
+	for _, v := range values {
+		if t := strings.TrimSpace(v); t != "" {
+			filtered = append(filtered, t)
+		}
+	}
+	return utils.UniqueIgnoringCase(filtered)
+}
+
+func containsString(haystack []string, needle string) bool {
+	for _, s := range haystack {
+		if s == needle {
+			return true
+		}
+	}
+	return false
+}
+
+func parseRetryAfter(val string, now time.Time) time.Duration {
+	val = strings.TrimSpace(val)
+	if val == "" {
+		return defaultRateLimitCooldown
+	}
+	if secs, err := strconv.Atoi(val); err == nil && secs > 0 {
+		return time.Duration(secs) * time.Second
+	}
+	if t, err := http.ParseTime(val); err == nil {
+		if d := t.Sub(now); d > 0 {
+			return d
+		}
+	}
+	return defaultRateLimitCooldown
+}
+
+func truncateForLog(body []byte) string {
+	if len(body) <= maxLoggedBodyBytes {
+		return string(body)
+	}
+	return string(body[:maxLoggedBodyBytes]) + "...(truncated)"
 }

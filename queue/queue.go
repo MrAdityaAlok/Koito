@@ -2,7 +2,6 @@ package queue
 
 import (
 	"context"
-	"log"
 	"net/http"
 	"sync"
 	"time"
@@ -16,27 +15,31 @@ type RequestResult struct {
 	Err  error
 }
 
-// RequestFunc is a function that performs an HTTP request using the provided client,
-// and sends its result to the given result channel.
+// RequestFunc performs an HTTP request using the provided client and sends its result to done.
 type RequestFunc func(client *http.Client, done chan<- RequestResult)
+
+type queuedJob struct {
+	ctx  context.Context
+	fn   RequestFunc
+	done chan RequestResult
+}
 
 type RequestQueue struct {
 	client  *http.Client
 	limiter *rate.Limiter
-	queue   chan func(*http.Client) // now this is a wrapped closure
+	queue   chan queuedJob
 	wg      sync.WaitGroup
 	ctx     context.Context
 	cancel  context.CancelFunc
 }
 
-// NewRequestQueue creates a new rate-limited request queue.
-// `rps` = requests per second, `burst` = burst capacity
+// NewRequestQueue creates a rate-limited request queue (rps requests/sec, burst capacity).
 func NewRequestQueue(rps int, burst int) *RequestQueue {
 	ctx, cancel := context.WithCancel(context.Background())
 	q := &RequestQueue{
 		client:  &http.Client{Timeout: 10 * time.Second},
 		limiter: rate.NewLimiter(rate.Every(time.Second/time.Duration(rps)), burst),
-		queue:   make(chan func(*http.Client), 100), // accepts wrapped closures
+		queue:   make(chan queuedJob, 100),
 		ctx:     ctx,
 		cancel:  cancel,
 	}
@@ -44,16 +47,25 @@ func NewRequestQueue(rps int, burst int) *RequestQueue {
 	return q
 }
 
-// Enqueue adds a new request to the queue and returns a result channel.
-func (q *RequestQueue) Enqueue(job RequestFunc) <-chan RequestResult {
+// Enqueue schedules job respecting both caller ctx cancellation and queue shutdown.
+func (q *RequestQueue) Enqueue(ctx context.Context, job RequestFunc) <-chan RequestResult {
 	resultChan := make(chan RequestResult, 1)
-	q.queue <- func(client *http.Client) {
-		job(client, resultChan)
+	if ctx.Err() != nil {
+		resultChan <- RequestResult{Err: ctx.Err()}
+		return resultChan
+	}
+
+	item := queuedJob{ctx: ctx, fn: job, done: resultChan}
+	select {
+	case <-q.ctx.Done():
+		resultChan <- RequestResult{Err: q.ctx.Err()}
+	case <-ctx.Done():
+		resultChan <- RequestResult{Err: ctx.Err()}
+	case q.queue <- item:
 	}
 	return resultChan
 }
 
-// start begins the worker loop.
 func (q *RequestQueue) start() {
 	q.wg.Add(1)
 	go func() {
@@ -61,21 +73,46 @@ func (q *RequestQueue) start() {
 		for {
 			select {
 			case <-q.ctx.Done():
+				q.drain()
 				return
-			case job := <-q.queue:
-				if err := q.limiter.Wait(q.ctx); err != nil {
-					log.Println("[queue] limiter wait failed:", err)
+			case item := <-q.queue:
+				if item.ctx.Err() != nil {
+					item.done <- RequestResult{Err: item.ctx.Err()}
 					continue
 				}
-				go job(q.client)
+				if err := q.limiter.Wait(item.ctx); err != nil {
+					item.done <- RequestResult{Err: err}
+					continue
+				}
+				if q.ctx.Err() != nil {
+					item.done <- RequestResult{Err: q.ctx.Err()}
+					q.drain()
+					return
+				}
+				if item.ctx.Err() != nil {
+					item.done <- RequestResult{Err: item.ctx.Err()}
+					continue
+				}
+				go item.fn(q.client, item.done)
 			}
 		}
 	}()
 }
 
-// Shutdown stops the queue and waits for the worker to finish.
+// drain fails any queued jobs on shutdown so waiting callers never deadlock.
+func (q *RequestQueue) drain() {
+	for {
+		select {
+		case item := <-q.queue:
+			item.done <- RequestResult{Err: q.ctx.Err()}
+		default:
+			return
+		}
+	}
+}
+
+// Shutdown stops the queue and waits for the worker loop to exit.
 func (q *RequestQueue) Shutdown() {
 	q.cancel()
 	q.wg.Wait()
-	close(q.queue)
 }

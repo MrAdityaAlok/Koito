@@ -67,7 +67,7 @@ func (c *LastFMClient) queue(ctx context.Context, req *http.Request) ([]byte, er
 	req.Header.Set("User-Agent", c.userAgent)
 	req.Header.Set("Accept", "application/json")
 
-	resultChan := c.requestQueue.Enqueue(func(client *http.Client, done chan<- queue.RequestResult) {
+	resultChan := c.requestQueue.Enqueue(ctx, func(client *http.Client, done chan<- queue.RequestResult) {
 		resp, err := client.Do(req)
 		if err != nil {
 			l.Debug().Err(err).Str("url", req.URL.String()).Msg("Failed to contact LastFM")
