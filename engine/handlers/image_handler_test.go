@@ -53,8 +53,10 @@ func TestPlaceholderImageHandler(t *testing.T) {
 
 func TestImageHandlerNilAndNotFoundServePlaceholder(t *testing.T) {
 	store := &stubImageStore{err: db.ErrNotFound}
+	jobs := handlers.NewImageQueue()
+	defer jobs.Shutdown()
 	r := chi.NewRouter()
-	r.Get("/image/{image_id}/{filename}", handlers.ImageHandler(store))
+	r.Get("/image/{image_id}/{filename}", handlers.ImageHandler(store, jobs))
 
 	for _, tc := range []struct {
 		name      string
@@ -85,8 +87,10 @@ func TestImageHandlerConcurrentFailuresAllReceiveSVG(t *testing.T) {
 	defer srv.Close()
 
 	store := &stubImageStore{src: srv.URL + "/missing.jpg"}
+	jobs := handlers.NewImageQueue()
+	defer jobs.Shutdown()
 	r := chi.NewRouter()
-	r.Get("/image/{image_id}/{filename}", handlers.ImageHandler(store))
+	r.Get("/image/{image_id}/{filename}", handlers.ImageHandler(store, jobs))
 
 	imgID := uuid.NewString()
 	const n = 8
@@ -126,7 +130,9 @@ func TestEntityImageHandlerUnavailableAndNoProviders(t *testing.T) {
 	assert.Contains(t, pendingArtist.Image.Small, "/image/artist/")
 
 	r := chi.NewRouter()
-	r.Get("/image/artist/{id}/{filename}", handlers.ArtistImageHandler(store))
+	jobs := handlers.NewImageQueue()
+	defer jobs.Shutdown()
+	r.Get("/image/artist/{id}/{filename}", handlers.ArtistImageHandler(store, jobs))
 
 	// Unavailable artist -> cacheable SVG.
 	rec := httptest.NewRecorder()

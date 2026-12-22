@@ -149,18 +149,17 @@ func EnsureArtistImage(ctx context.Context, store db.ArtistStore, artistID int32
 		MBID:    artist.MbzID,
 	})
 	if imgID != uuid.Nil {
-		if err := store.UpdateArtist(ctx, db.UpdateArtistOpts{
-			ID:       artist.ID,
-			Image:    imgID,
-			ImageSrc: imgSrc,
+		if err := storeFetchedImage(ctx, imgID, imgSrc, func(ctx context.Context, image uuid.UUID, source string) (bool, error) {
+			return store.SetArtistImageIfPending(ctx, artist.ID, image, source)
 		}); err != nil {
-			_ = imagecache.DeleteImage(imgID)
 			return uuid.Nil, "", err
 		}
 		return imgID, imgSrc, nil
 	}
 	if imgSrc == ImageSourceUnavailable {
-		_ = store.MarkArtistImageUnavailable(ctx, artist.ID)
+		if err := store.MarkArtistImageUnavailable(ctx, artist.ID); err != nil {
+			return uuid.Nil, "", fmt.Errorf("mark artist image unavailable: %w", err)
+		}
 	}
 	return uuid.Nil, imgSrc, fetchErr
 }
@@ -205,20 +204,33 @@ func EnsureAlbumImage(ctx context.Context, store db.AlbumStore, albumID int32) (
 		ReleaseMbzID: album.MbzID,
 	})
 	if imgID != uuid.Nil {
-		if err := store.UpdateAlbum(ctx, db.UpdateAlbumOpts{
-			ID:       album.ID,
-			Image:    imgID,
-			ImageSrc: imgSrc,
+		if err := storeFetchedImage(ctx, imgID, imgSrc, func(ctx context.Context, image uuid.UUID, source string) (bool, error) {
+			return store.SetAlbumImageIfPending(ctx, album.ID, image, source)
 		}); err != nil {
-			_ = imagecache.DeleteImage(imgID)
 			return uuid.Nil, "", err
 		}
 		return imgID, imgSrc, nil
 	}
 	if imgSrc == ImageSourceUnavailable {
-		_ = store.MarkAlbumImageUnavailable(ctx, album.ID)
+		if err := store.MarkAlbumImageUnavailable(ctx, album.ID); err != nil {
+			return uuid.Nil, "", fmt.Errorf("mark album image unavailable: %w", err)
+		}
 	}
 	return uuid.Nil, imgSrc, fetchErr
+}
+
+func storeFetchedImage(ctx context.Context, image uuid.UUID, source string, save func(context.Context, uuid.UUID, string) (bool, error)) error {
+	saved, err := save(ctx, image, source)
+	if err == nil && saved {
+		return nil
+	}
+	if err == nil {
+		err = errors.New("image state changed during lookup")
+	}
+	if cleanupErr := imagecache.DeleteImage(image); cleanupErr != nil {
+		return errors.Join(err, cleanupErr)
+	}
+	return err
 }
 
 // PruneOrphanedImages deletes cached image folders not associated with any artist or album.

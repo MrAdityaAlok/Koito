@@ -7,17 +7,16 @@ import (
 	"io/fs"
 	"net/http"
 	"strconv"
-	"sync"
+	"strings"
 	"time"
 
 	"github.com/gabehf/koito/imagecache"
 	"github.com/gabehf/koito/internal/catalog"
 	"github.com/gabehf/koito/internal/db"
-	"github.com/gabehf/koito/internal/images"
 	"github.com/gabehf/koito/internal/logger"
+	"github.com/gabehf/koito/internal/models"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
-	"golang.org/x/sync/singleflight"
 )
 
 const (
@@ -27,43 +26,6 @@ const (
 	cacheControlNoStore     = "no-store"
 	entityRetryCooldown     = 60 * time.Second
 )
-
-type cooldownMap struct {
-	mu    sync.Mutex
-	until map[string]time.Time
-}
-
-func newCooldownMap() *cooldownMap {
-	return &cooldownMap{until: make(map[string]time.Time)}
-}
-
-func (c *cooldownMap) active(key string) bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	t, ok := c.until[key]
-	if !ok {
-		return false
-	}
-	if time.Now().After(t) {
-		delete(c.until, key)
-		return false
-	}
-	return true
-}
-
-func (c *cooldownMap) set(key string, d time.Duration) {
-	now := time.Now()
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if len(c.until) > 256 {
-		for k, t := range c.until {
-			if now.After(t) {
-				delete(c.until, k)
-			}
-		}
-	}
-	c.until[key] = now.Add(d)
-}
 
 // PlaceholderImageHandler serves the default SVG placeholder without hitting the DB or network.
 // Used for entities whose DB row has image IS NULL AND image_source = 'NA'.
@@ -79,15 +41,12 @@ func PlaceholderImageHandler() http.HandlerFunc {
 
 // ImageHandler serves cached images by UUID and serves the default SVG when missing or unavailable.
 // Routes:
-//   - GET /image/{image_id}/{filename}: cached UUID image (redownloads once from image_source if missing on disk)
+//   - GET /image/{image_id}/{filename}: cached UUID image (redownloads asynchronously if missing on disk)
 //   - GET /image/placeholder/{filename}: permanent fallback ('NA')
 //   - GET /image/artist/{id}/{filename}: lazy fetch for pending artist (image IS NULL AND image_source IS NULL)
 //   - GET /image/album/{id}/{filename}: lazy fetch for pending album (image IS NULL AND image_source IS NULL)
-func ImageHandler(store db.ImageStore) http.HandlerFunc {
-	var downloadGroup singleflight.Group
+func ImageHandler(store db.ImageStore, jobs *ImageQueue) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		ctx := r.Context()
-		l := logger.FromContext(ctx)
 		imageIdStr := chi.URLParam(r, "image_id")
 		filename := chi.URLParam(r, "filename")
 
@@ -106,74 +65,43 @@ func ImageHandler(store db.ImageStore) http.HandlerFunc {
 			return
 		}
 
-		info, err := imagecache.GetImage(imgid, filename)
-		if err == nil {
-			serveCachedImage(w, r, info, cacheControlImmutable)
-			return
-		}
-		if !errors.Is(err, fs.ErrNotExist) {
-			w.WriteHeader(http.StatusInternalServerError)
-			return
-		}
-
-		src, err := store.GetImageSource(ctx, imgid)
-		if errors.Is(err, db.ErrNotFound) {
-			serveDefaultImage(w, size, cacheControlPlaceholder)
-			return
-		}
-		if err != nil {
-			l.Warn().Err(err).Str("image_id", imgid.String()).Msg("ImageHandler: Failed to get image source")
-			w.WriteHeader(http.StatusInternalServerError)
-			return
-		}
-
-		_, dlErr, _ := downloadGroup.Do(imgid.String(), func() (any, error) {
-			dlCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
-			defer cancel()
-			return nil, imagecache.DownloadImage(dlCtx, imgid, src)
-		})
-		if dlErr != nil {
-			l.Warn().Err(dlErr).Str("image_id", imgid.String()).Str("src", src).Msg("ImageHandler: Failed to redownload missing image")
-			if errors.Is(dlErr, images.ErrPermanentImageError) {
-				serveDefaultImage(w, size, cacheControlPlaceholder)
-				return
-			}
-			serveDefaultImage(w, size, cacheControlNoStore)
-			return
-		}
-
-		info, err = imagecache.GetImage(imgid, filename)
-		if err != nil {
-			w.WriteHeader(http.StatusInternalServerError)
-			return
-		}
-		serveCachedImage(w, r, info, cacheControlImmutable)
+		serveImageOrRecover(w, r, store, jobs, imgid, filename, size, cacheControlImmutable)
 	}
 }
 
-type ensureResult struct {
-	imgID  uuid.UUID
-	imgSrc string
-}
-
 // ArtistImageHandler lazily fetches and caches a pending artist image.
-func ArtistImageHandler(store db.ArtistStore) http.HandlerFunc {
-	return entityImageHandler("artist", func(ctx context.Context, id int32) (uuid.UUID, string, error) {
+func ArtistImageHandler(store interface {
+	db.ArtistStore
+	db.ImageStore
+}, jobs *ImageQueue) http.HandlerFunc {
+	return entityImageHandler("artist", jobs, func(ctx context.Context, id int32) (models.ImageList, error) {
+		artist, err := store.GetArtist(ctx, db.GetArtistOpts{ID: id})
+		if err != nil {
+			return models.ImageList{}, err
+		}
+		return artist.Image, nil
+	}, func(ctx context.Context, id int32) (uuid.UUID, string, error) {
 		return catalog.EnsureArtistImage(ctx, store, id)
-	})
+	}, store)
 }
 
 // AlbumImageHandler lazily fetches and caches a pending album image.
-func AlbumImageHandler(store db.AlbumStore) http.HandlerFunc {
-	return entityImageHandler("album", func(ctx context.Context, id int32) (uuid.UUID, string, error) {
+func AlbumImageHandler(store interface {
+	db.AlbumStore
+	db.ImageStore
+}, jobs *ImageQueue) http.HandlerFunc {
+	return entityImageHandler("album", jobs, func(ctx context.Context, id int32) (models.ImageList, error) {
+		album, err := store.GetAlbum(ctx, db.GetAlbumOpts{ID: id})
+		if err != nil {
+			return models.ImageList{}, err
+		}
+		return album.Image, nil
+	}, func(ctx context.Context, id int32) (uuid.UUID, string, error) {
 		return catalog.EnsureAlbumImage(ctx, store, id)
-	})
+	}, store)
 }
 
-func entityImageHandler(kind string, ensure func(context.Context, int32) (uuid.UUID, string, error)) http.HandlerFunc {
-	var sfGroup singleflight.Group
-	cooldowns := newCooldownMap()
-
+func entityImageHandler(kind string, jobs *ImageQueue, getImage func(context.Context, int32) (models.ImageList, error), ensure func(context.Context, int32) (uuid.UUID, string, error), store db.ImageStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		filename := chi.URLParam(r, "filename")
 		size, ok := parseImageSizeOr404(w, r, filename)
@@ -187,47 +115,67 @@ func entityImageHandler(kind string, ensure func(context.Context, int32) (uuid.U
 			return
 		}
 		id := int32(id64)
-		key := fmt.Sprintf("%s:%d", kind, id)
-
-		if cooldowns.active(key) {
-			serveDefaultImage(w, size, cacheControlNoStore)
-			return
-		}
-
-		// All response writes stay outside singleflight.Do so concurrent callers each receive a body.
-		// Detach from the first caller's cancellation so one aborted tab cannot cancel sibling waiters.
-		val, err, _ := sfGroup.Do(key, func() (any, error) {
-			fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 20*time.Second)
-			defer cancel()
-			imgID, imgSrc, ensureErr := ensure(fetchCtx, id)
-			return ensureResult{imgID: imgID, imgSrc: imgSrc}, ensureErr
-		})
-		res, _ := val.(ensureResult)
-
-		if res.imgID != uuid.Nil {
-			info, getErr := imagecache.GetImage(res.imgID, filename)
-			if getErr != nil {
-				w.WriteHeader(http.StatusInternalServerError)
-				return
-			}
-			serveCachedImage(w, r, info, cacheControlResolved)
-			return
-		}
-		if res.imgSrc == catalog.ImageSourceUnavailable || errors.Is(err, images.ErrNotFound) {
-			serveDefaultImage(w, size, cacheControlPlaceholder)
-			return
-		}
+		image, err := getImage(r.Context(), id)
 		if errors.Is(err, db.ErrNotFound) {
 			http.NotFound(w, r)
 			return
 		}
-
-		// Transient error: keep DB as NULL/NULL and avoid hammering per-item failures.
-		if !errors.Is(err, images.ErrRateLimited) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
-			cooldowns.set(key, entityRetryCooldown)
+		if err != nil {
+			logger.FromContext(r.Context()).Warn().Err(err).Str("entity", kind).Int32("id", id).Msg("Failed to get image state")
+			w.WriteHeader(http.StatusInternalServerError)
+			return
 		}
+		if imgID := catalog.ParseImageIDFromURL(image.Small); imgID != nil {
+			serveImageOrRecover(w, r, store, jobs, *imgID, filename, size, cacheControlResolved)
+			return
+		}
+		if strings.HasPrefix(image.Small, "/image/placeholder/") {
+			serveDefaultImage(w, size, cacheControlPlaceholder)
+			return
+		}
+		jobs.enqueue(r.Context(), kind, id, func(ctx context.Context) error {
+			_, _, err := ensure(ctx, id)
+			return err
+		})
 		serveDefaultImage(w, size, cacheControlNoStore)
 	}
+}
+
+func serveImageOrRecover(w http.ResponseWriter, r *http.Request, store db.ImageStore, jobs *ImageQueue, imgID uuid.UUID, filename string, size imagecache.ImageSize, cacheControl string) {
+	info, err := imagecache.GetImage(imgID, filename)
+	if err == nil {
+		serveCachedImage(w, r, info, cacheControl)
+		return
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+
+	_, err = store.GetImageSource(r.Context(), imgID)
+	if errors.Is(err, db.ErrNotFound) {
+		serveDefaultImage(w, size, cacheControlPlaceholder)
+		return
+	}
+	if err != nil {
+		logger.FromContext(r.Context()).Warn().Err(err).Str("image_id", imgID.String()).Msg("Failed to get image source")
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+
+	jobs.enqueueKey(r.Context(), "image:"+imgID.String(), func(ctx context.Context) error {
+		if _, err := imagecache.GetImage(imgID, filename); err == nil {
+			return nil
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		src, err := store.GetImageSource(ctx, imgID)
+		if err != nil {
+			return err
+		}
+		return imagecache.DownloadImage(ctx, imgID, src)
+	})
+	serveDefaultImage(w, size, cacheControlNoStore)
 }
 
 func parseImageSizeOr404(w http.ResponseWriter, r *http.Request, filename string) (imagecache.ImageSize, bool) {

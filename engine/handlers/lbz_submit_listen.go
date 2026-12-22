@@ -235,6 +235,7 @@ func LbzSubmitListenHandler(store submitListenHandlerStore, mbzc mbz.MusicBrainz
 				Client:             client,
 				IsNowPlaying:       req.ListenType == ListenTypePlayingNow,
 				SkipSaveListen:     req.ListenType == ListenTypePlayingNow,
+				SkipCacheImage:     true,
 			}
 
 			result, err, shared := sfGroup.Do(buildCoalescingKey(payload), func() (interface{}, error) {

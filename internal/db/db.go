@@ -18,6 +18,7 @@ type ArtistStore interface {
 	SaveArtist(ctx context.Context, opts SaveArtistOpts) (*models.Artist, error)
 	SaveArtistAliases(ctx context.Context, id int32, aliases []string, source string) error
 	UpdateArtist(ctx context.Context, opts UpdateArtistOpts) error
+	SetArtistImageIfPending(ctx context.Context, id int32, image uuid.UUID, source string) (bool, error)
 	SetPrimaryArtistAlias(ctx context.Context, id int32, alias string) error
 	SetPrimaryAlbumArtist(ctx context.Context, id int32, artistId int32, value bool) error
 	SetPrimaryTrackArtist(ctx context.Context, id int32, artistId int32, value bool) error
@@ -40,6 +41,7 @@ type AlbumStore interface {
 	SaveAlbum(ctx context.Context, opts SaveAlbumOpts) (*models.Album, error)
 	SaveAlbumAliases(ctx context.Context, id int32, aliases []string, source string) error
 	UpdateAlbum(ctx context.Context, opts UpdateAlbumOpts) error
+	SetAlbumImageIfPending(ctx context.Context, id int32, image uuid.UUID, source string) (bool, error)
 	SetPrimaryAlbumAlias(ctx context.Context, id int32, alias string) error
 	AddArtistsToAlbum(ctx context.Context, opts AddArtistsToAlbumOpts) error
 	DeleteAlbum(ctx context.Context, id int32) error

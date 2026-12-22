@@ -159,7 +159,7 @@ If the environment variable is defined without **and** with the suffix at the sa
 ##### KOITO_FETCH_IMAGES_DURING_IMPORT
 
 - Default: `false`
-- Description: When true, images will be downloaded and cached during imports.
+- Description: When true, images will be downloaded and cached during imports. Otherwise, images are fetched in the background when requested; refresh the page after the lookup completes to see them.
 
 ##### KOITO_CORS_ALLOWED_ORIGINS
 

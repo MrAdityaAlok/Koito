@@ -25,6 +25,7 @@ func bindRoutes(
 	ready *atomic.Bool,
 	db db.DB,
 	mbz mbz.MusicBrainzCaller,
+	imageJobs *handlers.ImageQueue,
 ) {
 	if !(len(cfg.AllowedOrigins()) == 0) && !(cfg.AllowedOrigins()[0] == "") {
 		r.Use(cors.Handler(cors.Options{
@@ -35,10 +36,10 @@ func bindRoutes(
 	r.Use(chimiddleware.GetHead)
 
 	r.Get("/image/placeholder/{filename}", handlers.PlaceholderImageHandler())
-	r.Get("/image/artist/{id}/{filename}", handlers.ArtistImageHandler(db))
-	r.Get("/image/album/{id}/{filename}", handlers.AlbumImageHandler(db))
+	r.Get("/image/artist/{id}/{filename}", handlers.ArtistImageHandler(db, imageJobs))
+	r.Get("/image/album/{id}/{filename}", handlers.AlbumImageHandler(db, imageJobs))
 	r.With(chimiddleware.RequestSize(5<<20)).
-		Get("/image/{image_id}/{filename}", handlers.ImageHandler(db))
+		Get("/image/{image_id}/{filename}", handlers.ImageHandler(db, imageJobs))
 
 	r.Route("/apis/web/v1", func(r chi.Router) {
 		r.Get("/config", handlers.GetCfgHandler())

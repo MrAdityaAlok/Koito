@@ -52,6 +52,8 @@ See the [data importing guide](https://github.com/MrAdityaAlok/koito/blob/main/d
 
 Before importing, it is recommended you set up any image sources you want to have enabled. You can view the configuration options for image sources in the full list of configuration options.
 
+Artwork is fetched in the background when first requested. Missing cached artwork with a saved remote source is also recovered in the background. A placeholder appears until the image is ready; refresh the page to see it. Transient lookup failures and failed cache recoveries are retried on a later request. Missing user-uploaded images cannot be recovered automatically.
+
 ## Full list of configuration options
 
 See the [configuration reference](https://github.com/MrAdityaAlok/koito/blob/main/docs/src/content/docs/reference/configuration.md) in the docs.

@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/gabehf/koito/engine/handlers"
 	"github.com/gabehf/koito/engine/middleware"
 	"github.com/gabehf/koito/internal/catalog"
 	"github.com/gabehf/koito/internal/cfg"
@@ -219,7 +220,9 @@ func Run(
 	mux.Use(middleware.Logger(l))
 	mux.Use(chimiddleware.Recoverer)
 	mux.Use(chimiddleware.RealIP)
-	bindRoutes(mux, &ready, store, mbzC)
+	imageJobs := handlers.NewImageQueue()
+	defer imageJobs.Shutdown()
+	bindRoutes(mux, &ready, store, mbzC, imageJobs)
 
 	httpServer := &http.Server{
 		Addr:              cfg.ListenAddr(),
@@ -264,6 +267,7 @@ func Run(
 		l.Fatal().Err(err).Msg("Engine: Error during server shutdown")
 		return err
 	}
+	imageJobs.Shutdown()
 	mbzC.Shutdown()
 	images.Shutdown()
 	l.Info().Msg("Engine: Shutdown successful")

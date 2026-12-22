@@ -1,8 +1,10 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,8 +19,10 @@ import (
 	"github.com/gabehf/koito/internal/cfg"
 	"github.com/gabehf/koito/internal/db"
 	"github.com/gabehf/koito/internal/db/sqlite"
+	"github.com/gabehf/koito/internal/logger"
 	"github.com/gabehf/koito/internal/memkv"
 	"github.com/gabehf/koito/internal/models"
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
 )
 
@@ -42,7 +46,17 @@ func (s *blockingArtistStore) GetArtist(ctx context.Context, opts db.GetArtistOp
 }
 
 func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "koito-handlers-test-*")
+	if err != nil {
+		panic(err)
+	}
 	if err := cfg.Load(func(key string) string {
+		if key == cfg.CONFIG_DIR_ENV {
+			return dir
+		}
+		if key == cfg.DEEZER_API_URL_ENV {
+			return os.Getenv("KOITO_TEST_DEEZER_URL")
+		}
 		if key == cfg.DISABLE_DEEZER_ENV || key == cfg.DISABLE_COVER_ART_ARCHIVE_ENV {
 			return "true"
 		}
@@ -50,7 +64,37 @@ func TestMain(m *testing.M) {
 	}, "test"); err != nil {
 		panic(err)
 	}
-	os.Exit(m.Run())
+	status := m.Run()
+	if err := os.RemoveAll(dir); err != nil {
+		fmt.Fprintln(os.Stderr, "clean up test directory:", err)
+		status = 1
+	}
+	os.Exit(status)
+}
+
+func TestSubmitListenLeavesArtworkPending(t *testing.T) {
+	for _, listenType := range []string{"single", "import"} {
+		t.Run(listenType, func(t *testing.T) {
+			store, err := sqlite.NewInMemory()
+			require.NoError(t, err)
+			defer store.Close(context.Background())
+			require.NoError(t, store.Exec(`INSERT INTO users (id, username, password) VALUES (1, 'user', 'test')`))
+			var logs bytes.Buffer
+			l := zerolog.New(&logs)
+			ctx := context.WithValue(logger.NewContext(&l), middleware.UserContextKey, &models.User{ID: 1})
+			body := `{"listen_type":"` + listenType + `","payload":[{"listened_at":1700000000,"track_metadata":{"artist_name":"artist","track_name":"track","release_name":"album"}}]}`
+			request := httptest.NewRequest(http.MethodPost, "/submit-listens", strings.NewReader(body)).WithContext(ctx)
+			response := httptest.NewRecorder()
+			LbzSubmitListenHandler(store, nil)(response, request)
+			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+			require.NotContains(t, logs.String(), "No image providers are enabled")
+			for _, table := range []string{"artists", "releases"} {
+				count, err := store.Count("SELECT COUNT(*) FROM " + table + " WHERE image IS NULL AND image_source IS NULL")
+				require.NoError(t, err)
+				require.Equal(t, 1, count, table)
+			}
+		})
+	}
 }
 
 func TestConcurrentPlayingNowAndSingle(t *testing.T) {

@@ -49,6 +49,30 @@ func (s *Sqlite) GetImageSource(ctx context.Context, image uuid.UUID) (string, e
 	return src.String, nil
 }
 
+func (s *Sqlite) SetArtistImageIfPending(ctx context.Context, id int32, image uuid.UUID, source string) (bool, error) {
+	return s.setImageIfPending(ctx, "artists", id, image, source)
+}
+
+func (s *Sqlite) SetAlbumImageIfPending(ctx context.Context, id int32, image uuid.UUID, source string) (bool, error) {
+	return s.setImageIfPending(ctx, "releases", id, image, source)
+}
+
+func (s *Sqlite) setImageIfPending(ctx context.Context, table string, id int32, image uuid.UUID, source string) (bool, error) {
+	if id <= 0 || image == uuid.Nil || source == "" {
+		return false, errors.New("setImageIfPending: invalid image, source, or entity ID")
+	}
+	query := fmt.Sprintf(`UPDATE %s SET image = ?, image_source = ? WHERE id = ? AND image IS NULL AND image_source IS NULL`, table)
+	result, err := s.db.ExecContext(ctx, query, image.String(), source, id)
+	if err != nil {
+		return false, fmt.Errorf("setImageIfPending(%s): %w", table, err)
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("setImageIfPending(%s): rows affected: %w", table, err)
+	}
+	return count == 1, nil
+}
+
 // markImageUnavailable sets image_source='NA' only when image IS NULL so resolved images are never overwritten.
 func (s *Sqlite) markImageUnavailable(ctx context.Context, table string, id int32) error {
 	query := fmt.Sprintf(`UPDATE %s SET image_source = ? WHERE id = ? AND image IS NULL`, table)
