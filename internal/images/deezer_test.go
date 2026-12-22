@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/gabehf/koito/queue"
+	"github.com/rs/zerolog"
 )
 
 func testAlbum(title, artist, cover string) DeezerAlbum {
@@ -43,6 +45,202 @@ func TestNormalizeMatchTextMapsDashesToSpaces(t *testing.T) {
 				t.Errorf("normalizeMatchText(%q) = %q, want %q", tt.in, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestAlbumArtworkTitleMatching(t *testing.T) {
+	tests := []struct {
+		name         string
+		target       string
+		candidates   []string
+		artists      []string
+		allowVarious bool
+		want         string
+	}{
+		{
+			name:       "punctuation and ampersand",
+			target:     "Power, Corruption & Lies",
+			candidates: []string{"Power corruption and lies"},
+			artists:    []string{"Bebe Rexha"}, want: "image-0",
+		},
+		{
+			name:       "accented title",
+			target:     "Déjà Vu",
+			candidates: []string{"Deja Vu"},
+			artists:    []string{"Bebe Rexha"}, want: "image-0",
+		},
+		{
+			name:       "remaster brackets and dash",
+			target:     "My Sweet Lord (2014 Remaster)",
+			candidates: []string{"My Sweet Lord - 2014 Remaster"},
+			artists:    []string{"Bebe Rexha"}, want: "image-0",
+		},
+		{
+			name:       "different remaster stays distinct",
+			target:     "My Sweet Lord (2014 Remaster)",
+			candidates: []string{"My Sweet Lord - 2020 Remaster"},
+			artists:    []string{"Bebe Rexha"},
+		},
+		{
+			name:       "non-Latin combining marks stay distinct",
+			target:     "क़",
+			candidates: []string{"क"},
+			artists:    []string{"Bebe Rexha"},
+		},
+		{
+			name:       "single with featured artist and square brackets",
+			target:     "Die for a Man (Galantis Remix)",
+			candidates: []string{"Die for a Man (feat. Lil Uzi Vert) [Galantis Remix] - Single"},
+			artists:    []string{"Bebe Rexha"}, want: "image-0",
+		},
+		{
+			name:       "Deezer featured artist",
+			target:     "Die for a Man (Galantis Remix)",
+			candidates: []string{"Die For a Man (feat. Lil Uzi Vert) (Galantis Remix)"},
+			artists:    []string{"Bebe Rexha"}, want: "image-0",
+		},
+		{
+			name:       "remove nested and unicode brackets without losing contents",
+			target:     "Song remix live version",
+			candidates: []string{"Song {remix [live (version)]}"},
+			artists:    []string{"Bebe Rexha"}, want: "image-0",
+		},
+		{
+			name:       "Unicode and angle brackets",
+			target:     "Song remix live",
+			candidates: []string{"Song 【remix】 <live>"},
+			artists:    []string{"Bebe Rexha"}, want: "image-0",
+		},
+		{
+			name:       "inline featuring credit",
+			target:     "Song [Remix]",
+			candidates: []string{"Song (Remix) featuring Other - Single"},
+			artists:    []string{"Bebe Rexha"}, want: "image-0",
+		},
+		{
+			name:       "exact title preferred over earlier fallback",
+			target:     "Song (Remix)",
+			candidates: []string{"Song [Remix] - Single", "Song (Remix)"},
+			artists:    []string{"Bebe Rexha", "Bebe Rexha"}, want: "image-1",
+		},
+		{
+			name:       "wrong remix remains distinct",
+			target:     "Song (Galantis Remix)",
+			candidates: []string{"Song (feat. Other) [Other Remix] - Single"},
+			artists:    []string{"Bebe Rexha"},
+		},
+		{
+			name:       "deluxe remains distinct",
+			target:     "Song",
+			candidates: []string{"Song (Deluxe)"},
+			artists:    []string{"Bebe Rexha"},
+		},
+		{
+			name:       "wrong artist rejected",
+			target:     "Song (Remix)",
+			candidates: []string{"Song [Remix] - Single"},
+			artists:    []string{"Other"},
+		},
+		{
+			name:       "exact various artist preferred over fallback",
+			target:     "Song (Remix)",
+			candidates: []string{"Song [Remix] - Single", "Song (Remix)"},
+			artists:    []string{"Bebe Rexha", "Various Artists"}, allowVarious: true, want: "image-1",
+		},
+		{
+			name:       "matching artist preferred to various at same title level",
+			target:     "Song (Remix)",
+			candidates: []string{"Song [Remix]", "Song {Remix}"},
+			artists:    []string{"Various Artists", "Bebe Rexha"}, allowVarious: true, want: "image-1",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var deezer []DeezerAlbum
+			for i, title := range tt.candidates {
+				image := fmt.Sprintf("image-%d", i)
+				deezer = append(deezer, testAlbum(title, tt.artists[i], image))
+			}
+			log := zerolog.Nop()
+			if got := matchDeezerAlbum(&log, deezer, []string{"Bebe Rexha"}, []string{tt.target}, tt.allowVarious); got != tt.want {
+				t.Errorf("Deezer match = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestAlbumArtworkTitleMatchingProviderLookups(t *testing.T) {
+	const title = "Die for a Man (Galantis Remix)"
+	const artist = "Bebe Rexha"
+	t.Run("Deezer", func(t *testing.T) {
+		c, _ := newAlbumSearchClient(t, map[string][]DeezerAlbum{
+			title + " " + artist: {testAlbum("Die For a Man (feat. Lil Uzi Vert) (Galantis Remix)", artist, "cover.jpg")},
+		})
+		got, err := c.GetAlbumImages(context.Background(), []string{artist}, nil, title, nil)
+		if err != nil || got != "cover.jpg" {
+			t.Fatalf("got %q, error %v", got, err)
+		}
+	})
+}
+
+func TestArtistArtworkNameMatching(t *testing.T) {
+	tests := []struct {
+		name       string
+		target     string
+		candidates []string
+		want       string
+	}{
+		{"accent", "Beyoncé", []string{"Beyonce"}, "image-0"},
+		{"punctuation and ampersand", "Earth, Wind & Fire", []string{"Earth Wind and Fire"}, "image-0"},
+		{"brackets", "Artist [Live]", []string{"Artist (Live)"}, "image-0"},
+		{"featured artist", "Artist", []string{"Artist (feat. Guest)"}, "image-0"},
+		{"exact preferred", "Beyoncé", []string{"Beyonce", "Beyoncé"}, "image-1"},
+		{"unrelated name", "Artist", []string{"Other"}, ""},
+		{"album suffix retained", "Artist", []string{"Artist - Single"}, ""},
+		{"non-Latin combining mark retained", "क़", []string{"क"}, ""},
+		{"empty normalized name", "[]", []string{"()"}, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var artists []DeezerArtist
+			var albums []DeezerAlbum
+			for i, candidate := range tt.candidates {
+				image := fmt.Sprintf("image-%d", i)
+				artists = append(artists, DeezerArtist{Name: candidate, PictureXL: image})
+				albums = append(albums, testAlbum("Album", candidate, image))
+			}
+			log := zerolog.Nop()
+			if got := matchDeezerArtist(&log, artists, tt.target); got != tt.want {
+				t.Errorf("artist image = %q, want %q", got, tt.want)
+			}
+			if got := matchDeezerAlbum(&log, albums, []string{tt.target}, []string{"Album"}, false); got != tt.want {
+				t.Errorf("album image = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestArtistArtworkNameMatchingProviderLookups(t *testing.T) {
+	c := newTestDeezerClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/search/artist":
+			json.NewEncoder(w).Encode(DeezerArtistResponse{Data: []DeezerArtist{
+				{Name: "Earth Wind and Fire", PictureXL: "artist.jpg"},
+			}})
+		case "/search/album":
+			json.NewEncoder(w).Encode(DeezerAlbumResponse{Data: []DeezerAlbum{
+				testAlbum("Album", "Earth Wind and Fire", "album.jpg"),
+			}})
+		}
+	})
+	const artist = "Earth, Wind & Fire"
+	got, err := c.GetArtistImages(context.Background(), []string{artist})
+	if err != nil || got != "artist.jpg" {
+		t.Fatalf("artist image = %q, error %v", got, err)
+	}
+	got, err = c.GetAlbumImages(context.Background(), []string{artist}, nil, "Album", nil)
+	if err != nil || got != "album.jpg" {
+		t.Fatalf("album image = %q, error %v", got, err)
 	}
 }
 

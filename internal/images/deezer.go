@@ -8,16 +8,19 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	"github.com/gabehf/koito/internal/cfg"
 	"github.com/gabehf/koito/internal/logger"
 	"github.com/gabehf/koito/internal/utils"
 	"github.com/gabehf/koito/queue"
 	"github.com/rs/zerolog"
+	"golang.org/x/text/unicode/norm"
 )
 
 const (
@@ -325,36 +328,38 @@ func albumSearchQueries(artists []string, album string) []albumQuery {
 }
 
 func matchDeezerArtist(l *zerolog.Logger, artists []DeezerArtist, target string) string {
-	normTarget := normalizeMatchText(target)
+	var fallback string
 	for _, v := range artists {
-		if normalizeMatchText(v.Name) != normTarget {
+		score := artworkTextMatch([]string{target}, v.Name, normalizeArtworkTextFallback)
+		if score == 0 {
 			l.Debug().Str("candidate", v.Name).Str("target", target).Str("reason", "name_mismatch").Msg("Deezer artist skipped")
 			continue
 		}
 		if img := selectBestDeezerImage(v.PictureXL, v.PictureBig, v.PictureMd, v.PictureSm); img != "" {
-			l.Debug().Str("artist", target).Str("image", img).Msg("Deezer artist matched")
-			return img
+			if score == 2 {
+				l.Debug().Str("artist", target).Str("image", img).Msg("Deezer artist matched")
+				return img
+			}
+			if fallback == "" {
+				fallback = img
+			}
+			continue
 		}
 		l.Debug().Str("candidate", v.Name).Str("reason", "empty_or_placeholder").Msg("Deezer artist skipped")
 	}
-	return ""
+	if fallback != "" {
+		l.Debug().Str("artist", target).Str("image", fallback).Msg("Deezer artist matched")
+	}
+	return fallback
 }
 
-// matchDeezerAlbum requires exact normalized equality with one of the album's stored titles
-// (no edition stripping) and prefers matching matchArtists over "Various Artists".
+// matchDeezerAlbum prefers exact titles, then conservative title variants, and
+// prefers matching artists over "Various Artists" at the same title match level.
 func matchDeezerAlbum(l *zerolog.Logger, albums []DeezerAlbum, matchArtists, matchTitles []string, allowVarious bool) string {
-	normTitles := make([]string, len(matchTitles))
-	for i, t := range matchTitles {
-		normTitles[i] = normalizeMatchText(t)
-	}
-	normArtists := make([]string, len(matchArtists))
-	for i, a := range matchArtists {
-		normArtists[i] = normalizeMatchText(a)
-	}
-
-	variousMatch := ""
+	bestMatch, bestScore := "", 0
 	for _, v := range albums {
-		if !containsString(normTitles, normalizeMatchText(v.Title)) {
+		titleScore := albumTitleMatch(matchTitles, v.Title)
+		if titleScore == 0 {
 			l.Debug().Str("candidate", v.Title).Strs("targets", matchTitles).Str("reason", "title_mismatch").Msg("Deezer album skipped")
 			continue
 		}
@@ -363,21 +368,20 @@ func matchDeezerAlbum(l *zerolog.Logger, albums []DeezerAlbum, matchArtists, mat
 			l.Debug().Str("candidate", v.Title).Str("artist", v.Artist.Name).Str("reason", "empty_or_placeholder").Msg("Deezer album skipped")
 			continue
 		}
-		candArtist := normalizeMatchText(v.Artist.Name)
-		if containsString(normArtists, candArtist) {
-			l.Debug().Str("album", v.Title).Str("artist", v.Artist.Name).Str("image", img).Msg("Deezer album matched")
-			return img
-		}
-		if allowVarious && candArtist == "various artists" && variousMatch == "" {
-			variousMatch = img
+		artistScore := artworkTextMatch(matchArtists, v.Artist.Name, normalizeArtworkTextFallback)
+		if artistScore == 0 && (!allowVarious || normalizeMatchText(v.Artist.Name) != "various artists") {
+			l.Debug().Str("candidate", v.Title).Str("artist", v.Artist.Name).Str("reason", "artist_mismatch").Msg("Deezer album skipped")
 			continue
 		}
-		l.Debug().Str("candidate", v.Title).Str("artist", v.Artist.Name).Str("reason", "artist_mismatch").Msg("Deezer album skipped")
+		score := titleScore*3 + artistScore
+		if score > bestScore {
+			bestMatch, bestScore = img, score
+		}
 	}
-	if variousMatch != "" {
-		l.Debug().Strs("targets", matchTitles).Str("artist", "Various Artists").Str("image", variousMatch).Msg("Deezer album matched")
+	if bestMatch != "" {
+		l.Debug().Strs("targets", matchTitles).Str("image", bestMatch).Msg("Deezer album matched")
 	}
-	return variousMatch
+	return bestMatch
 }
 
 func selectBestDeezerImage(urls ...string) string {
@@ -404,6 +408,61 @@ func normalizeMatchText(s string) string {
 		"\u2019", "'", // right single quote
 	).Replace(s)
 	return strings.ToLower(strings.Join(strings.Fields(s), " "))
+}
+
+var (
+	bracketedFeature  = regexp.MustCompile(`(?i)[(\[{]\s*(?:feat(?:uring)?|ft)\.?\s+[^()\[\]{}]+[)\]}]`)
+	inlineFeature     = regexp.MustCompile(`(?i)\s+(?:feat(?:uring)?|ft)\.?\s+[^()\[\]{}<>–—-]+$`)
+	albumSingleSuffix = regexp.MustCompile(`(?i)\s*[-–—]\s*single\s*$`)
+)
+
+func normalizeAlbumTitleFallback(s string) string {
+	return normalizeArtworkTextFallback(albumSingleSuffix.ReplaceAllString(s, ""))
+}
+
+func normalizeArtworkTextFallback(s string) string {
+	s = bracketedFeature.ReplaceAllString(s, " ")
+	s = inlineFeature.ReplaceAllString(s, "")
+	s = strings.NewReplacer("&", " and ", ",", " ").Replace(norm.NFD.String(s))
+	latin := false
+	s = strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Mn, r) {
+			if latin {
+				return -1
+			}
+			return r
+		}
+		latin = unicode.Is(unicode.Latin, r)
+		if unicode.Is(unicode.Ps, r) || unicode.Is(unicode.Pe, r) || r == '<' || r == '>' {
+			return ' '
+		}
+		return r
+	}, s)
+	return normalizeMatchText(s)
+}
+
+func albumTitleMatch(titles []string, candidate string) int {
+	return artworkTextMatch(titles, candidate, normalizeAlbumTitleFallback)
+}
+
+func artworkTextMatch(targets []string, candidate string, normalizeFallback func(string) string) int {
+	exactCandidate := normalizeMatchText(candidate)
+	if exactCandidate != "" {
+		for _, target := range targets {
+			if normalizeMatchText(target) == exactCandidate {
+				return 2
+			}
+		}
+	}
+	candidate = normalizeFallback(candidate)
+	if candidate != "" {
+		for _, target := range targets {
+			if normalizeFallback(target) == candidate {
+				return 1
+			}
+		}
+	}
+	return 0
 }
 
 // orderAliases returns primary (when non-empty) followed by up to maxExtras unique alternates,
@@ -446,15 +505,6 @@ func cleanUniqueStrings(values []string) []string {
 		}
 	}
 	return utils.UniqueIgnoringCase(filtered)
-}
-
-func containsString(haystack []string, needle string) bool {
-	for _, s := range haystack {
-		if s == needle {
-			return true
-		}
-	}
-	return false
 }
 
 func parseRetryAfter(val string, now time.Time) time.Duration {
