@@ -53,7 +53,7 @@ func (c *MusicBrainzClient) Shutdown() {
 func (c *MusicBrainzClient) getEntity(ctx context.Context, fmtStr string, id uuid.UUID, result any) error {
 	l := logger.FromContext(ctx)
 	url := fmt.Sprintf(fmtStr, c.url, id.String())
-	req, err := http.NewRequest("GET", url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		l.Err(err).Msg("Failed to build MusicBrainz request")
 		return fmt.Errorf("getEntity: %w", err)
@@ -102,6 +102,10 @@ func (c *MusicBrainzClient) queue(ctx context.Context, req *http.Request) ([]byt
 		done <- queue.RequestResult{Body: body, Err: err}
 	})
 
-	result := <-resultChan
-	return result.Body, result.Err
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case result := <-resultChan:
+		return result.Body, result.Err
+	}
 }

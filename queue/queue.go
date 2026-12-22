@@ -28,6 +28,7 @@ type RequestQueue struct {
 	client  *http.Client
 	limiter *rate.Limiter
 	queue   chan queuedJob
+	admit   sync.RWMutex
 	wg      sync.WaitGroup
 	ctx     context.Context
 	cancel  context.CancelFunc
@@ -50,6 +51,13 @@ func NewRequestQueue(rps int, burst int) *RequestQueue {
 // Enqueue schedules job respecting both caller ctx cancellation and queue shutdown.
 func (q *RequestQueue) Enqueue(ctx context.Context, job RequestFunc) <-chan RequestResult {
 	resultChan := make(chan RequestResult, 1)
+	// Coordinate with draining so shutdown cannot leave an accepted job stranded.
+	q.admit.RLock()
+	defer q.admit.RUnlock()
+	if q.ctx.Err() != nil {
+		resultChan <- RequestResult{Err: q.ctx.Err()}
+		return resultChan
+	}
 	if ctx.Err() != nil {
 		resultChan <- RequestResult{Err: ctx.Err()}
 		return resultChan
@@ -111,6 +119,8 @@ func (q *RequestQueue) start() {
 
 // drain fails any queued jobs on shutdown so waiting callers never deadlock.
 func (q *RequestQueue) drain() {
+	q.admit.Lock()
+	defer q.admit.Unlock()
 	for {
 		select {
 		case item := <-q.queue:
