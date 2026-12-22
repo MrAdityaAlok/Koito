@@ -31,8 +31,8 @@ const (
 )
 
 var (
-	appleMusicScriptPattern  = regexp.MustCompile(`(?i)<script\b[^>]*\bsrc\s*=\s*["'](/assets/index[A-Za-z0-9._~-]+\.js)["']`)
-	appleMusicTokenPattern   = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+`)
+	appleMusicScriptPattern = regexp.MustCompile(`(?i)<script\b[^>]*\bsrc\s*=\s*["'](/assets/index[A-Za-z0-9._~-]+\.js)["']`)
+	appleMusicTokenPattern  = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+`)
 	// Normalize spaces between dotted initials for matching (e.g. "M. M. Keravani" and "M.M. Keravani")
 	appleMusicArtistInitials = regexp.MustCompile(`\b(?:[a-z]\.\s*)+[a-z]\.`)
 )
@@ -493,10 +493,15 @@ func matchAppleMusicAlbum(l *zerolog.Logger, albums []appleMusicAlbum, artists, 
 		if artistScore > 0 {
 			artistScore++
 		} else {
-			// Apple can return multiple album artists in one artistName (e.g. "Drake & 21 Savage").
+			// Apple may combine album artists in artistName, separated by commas and a final " & ".
 			// Match individual credits only as a weaker fallback than matching the full credit.
 			credits := strings.Split(a.ArtistName, " & ")
 			if len(credits) > 1 {
+				for _, credit := range credits {
+					if strings.Contains(credit, ",") {
+						credits = append(credits, strings.Split(credit, ",")...)
+					}
+				}
 				for _, credit := range credits {
 					if artworkTextMatch(artists, credit, normalizeAppleMusicAlbumArtist) > 0 {
 						artistScore = 1
