@@ -7,6 +7,7 @@ import (
 	"io"
 	"time"
 
+	"github.com/gabehf/koito/internal/catalog"
 	"github.com/gabehf/koito/internal/db"
 	"github.com/gabehf/koito/internal/logger"
 	"github.com/gabehf/koito/internal/models"
@@ -136,7 +137,7 @@ func convertToExportFormat(item *db.ExportItem) *KoitoListen {
 		Client: client,
 		Album: KoitoAlbum{
 			MBID:           item.ReleaseMbid,
-			ImageUrl:       item.ReleaseImageSource,
+			ImageUrl:       exportImageURL(item.ReleaseImageSource),
 			VariousArtists: item.VariousArtists,
 			Aliases:        item.ReleaseAliases,
 		},
@@ -146,8 +147,15 @@ func convertToExportFormat(item *db.ExportItem) *KoitoListen {
 			IsPrimary: item.Artists[i].IsPrimary,
 			MBID:      item.Artists[i].MbzID,
 			Aliases:   item.Artists[i].Aliases,
-			ImageUrl:  item.Artists[i].ImageSource,
+			ImageUrl:  exportImageURL(item.Artists[i].ImageSource),
 		})
 	}
 	return ret
+}
+
+func exportImageURL(src string) string {
+	if src == catalog.ImageSourceUnavailable {
+		return ""
+	}
+	return src
 }
