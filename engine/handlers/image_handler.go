@@ -52,9 +52,17 @@ func (c *cooldownMap) active(key string) bool {
 }
 
 func (c *cooldownMap) set(key string, d time.Duration) {
+	now := time.Now()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.until[key] = time.Now().Add(d)
+	if len(c.until) > 256 {
+		for k, t := range c.until {
+			if now.After(t) {
+				delete(c.until, k)
+			}
+		}
+	}
+	c.until[key] = now.Add(d)
 }
 
 // PlaceholderImageHandler serves the default SVG placeholder without hitting the DB or network.
@@ -120,7 +128,9 @@ func ImageHandler(store db.ImageStore) http.HandlerFunc {
 		}
 
 		_, dlErr, _ := downloadGroup.Do(imgid.String(), func() (any, error) {
-			return nil, imagecache.DownloadImage(context.WithoutCancel(ctx), imgid, src)
+			dlCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+			defer cancel()
+			return nil, imagecache.DownloadImage(dlCtx, imgid, src)
 		})
 		if dlErr != nil {
 			l.Warn().Err(dlErr).Str("image_id", imgid.String()).Str("src", src).Msg("ImageHandler: Failed to redownload missing image")
@@ -185,8 +195,11 @@ func entityImageHandler(kind string, ensure func(context.Context, int32) (uuid.U
 		}
 
 		// All response writes stay outside singleflight.Do so concurrent callers each receive a body.
+		// Detach from the first caller's cancellation so one aborted tab cannot cancel sibling waiters.
 		val, err, _ := sfGroup.Do(key, func() (any, error) {
-			imgID, imgSrc, ensureErr := ensure(r.Context(), id)
+			fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 20*time.Second)
+			defer cancel()
+			imgID, imgSrc, ensureErr := ensure(fetchCtx, id)
 			return ensureResult{imgID: imgID, imgSrc: imgSrc}, ensureErr
 		})
 		res, _ := val.(ensureResult)
@@ -210,7 +223,7 @@ func entityImageHandler(kind string, ensure func(context.Context, int32) (uuid.U
 		}
 
 		// Transient error: keep DB as NULL/NULL and avoid hammering per-item failures.
-		if !errors.Is(err, images.ErrRateLimited) {
+		if !errors.Is(err, images.ErrRateLimited) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 			cooldowns.set(key, entityRetryCooldown)
 		}
 		serveDefaultImage(w, size, cacheControlNoStore)

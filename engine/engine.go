@@ -259,12 +259,12 @@ func Run(
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	l.Info().Msg("Engine: Waiting for all processes to finish")
-	mbzC.Shutdown()
-	images.Shutdown()
 	if err := httpServer.Shutdown(ctx); err != nil {
 		l.Fatal().Err(err).Msg("Engine: Error during server shutdown")
 		return err
 	}
+	mbzC.Shutdown()
+	images.Shutdown()
 	l.Info().Msg("Engine: Shutdown successful")
 	return nil
 }
