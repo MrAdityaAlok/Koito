@@ -3,13 +3,12 @@ package imagecache
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
-	"net/http"
 	"os"
-	"path"
 	"path/filepath"
 	"strings"
 
@@ -19,6 +18,8 @@ import (
 	"github.com/h2non/bimg"
 	"golang.org/x/sync/singleflight"
 )
+
+var resizeGroup singleflight.Group
 
 type ImageSize string
 
@@ -56,24 +57,15 @@ func (s ImageSize) String() string {
 	return string(s)
 }
 
-// DownloadImage downloads an image from the given URL, then saves it to the cache at source quality.
-func DownloadImage(imgid uuid.UUID, url string) error {
-	err := images.ValidateImageURL(url)
+// DownloadImage fetches an image with a single GET request and saves it at source quality.
+func DownloadImage(ctx context.Context, imgid uuid.UUID, url string) error {
+	body, err := images.FetchImage(ctx, url)
 	if err != nil {
 		return fmt.Errorf("DownloadImage: %w", err)
 	}
-	resp, err := http.Get(url)
-	if err != nil {
-		return fmt.Errorf("DownloadImage: http.Get: %w", err)
-	}
-	defer resp.Body.Close()
+	defer body.Close()
 
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("DownloadImage: failed to download image, status: %s", resp.Status)
-	}
-
-	err = compressAndSaveImage(imgid, ImageSizeSource, resp.Body)
-	if err != nil {
+	if err := compressAndSaveImage(imgid, ImageSizeSource, body); err != nil {
 		return fmt.Errorf("DownloadImage: %w", err)
 	}
 	return nil
@@ -93,9 +85,6 @@ type ImageInfo struct {
 // image in the cache. If the image does not exist in the cache in either the desired or source sizes,
 // returns a fs.ErrNotExist error.
 func GetImage(imgid uuid.UUID, image string) (*ImageInfo, error) {
-
-	var resizeGroup singleflight.Group
-
 	imageSize, err := ParseImageSize(strings.Split(image, ".")[0])
 	if err != nil {
 		return nil, errors.New("GetImage: failed to parse image size")
@@ -156,29 +145,38 @@ func compressAndSaveImage(imgid uuid.UUID, size ImageSize, image io.Reader) erro
 	return nil
 }
 
-// saveImage saves an image to the imgid[:2]/imgid/{size}.ext path
+// saveImage writes data atomically to imgid[:2]/imgid/{size}.webp.
 func saveImage(imgid uuid.UUID, size ImageSize, data io.Reader) error {
 	imagePath := BuildImagePath(imgid, size)
+	dir := filepath.Dir(imagePath)
 
-	// Ensure the cache directory exists
-	err := os.MkdirAll(path.Dir(imagePath), 0744)
-	if err != nil {
+	if err := os.MkdirAll(dir, 0744); err != nil {
 		return fmt.Errorf("saveImage: failed to create full image cache directory: %w", err)
 	}
 
-	// Create a file in the cache directory
-	file, err := os.Create(imagePath)
+	tmp, err := os.CreateTemp(dir, ".tmp-*")
 	if err != nil {
-		return fmt.Errorf("saveImage: failed to create image file: %w", err)
+		return fmt.Errorf("saveImage: failed to create temp file: %w", err)
 	}
-	defer file.Close()
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			os.Remove(tmpName)
+		}
+	}()
 
-	// Save the image to the file
-	_, err = io.Copy(file, data)
-	if err != nil {
+	if _, err := io.Copy(tmp, data); err != nil {
+		tmp.Close()
 		return fmt.Errorf("saveImage: failed to save image: %w", err)
 	}
-
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("saveImage: failed to close temp file: %w", err)
+	}
+	if err := os.Rename(tmpName, imagePath); err != nil {
+		return fmt.Errorf("saveImage: failed to rename temp file: %w", err)
+	}
+	cleanup = false
 	return nil
 }
 
@@ -216,7 +214,7 @@ func compressImage(size ImageSize, data io.Reader) (io.Reader, error) {
 		return nil, fmt.Errorf("compressImage: bimg.NewImage: %w", err)
 	}
 	if len(imgBytes) == 0 {
-		return nil, fmt.Errorf("compressImage: failed to compress image: %w", err)
+		return nil, errors.New("compressImage: compressed image is empty")
 	}
 	return bytes.NewReader(imgBytes), nil
 }

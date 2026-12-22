@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/gabehf/koito/imagecache"
 	"github.com/gabehf/koito/internal/db"
 	"github.com/gabehf/koito/internal/images"
 	"github.com/gabehf/koito/internal/logger"
@@ -122,26 +121,17 @@ func createOrUpdateAlbumWithMbzReleaseID(ctx context.Context, d db.AlbumStore, o
 		}
 
 		l.Debug().Msg("Searching for album images...")
-		var imgid uuid.UUID
-		imgUrl, err := images.GetAlbumImage(ctx, images.AlbumImageOpts{
-			Artists:      utils.UniqueIgnoringCase(slices.Concat(utils.FlattenMbzArtistCreditNames(release.ArtistCredit), utils.FlattenArtistNames(opts.Artists))),
-			Album:        release.Title,
-			ReleaseMbzID: &opts.ReleaseMbzID,
+		queryArtists := utils.UniqueIgnoringCase(slices.Concat(utils.FlattenMbzArtistCreditNames(release.ArtistCredit), canonicalArtistNames(opts.Artists)))
+		matchArtists := utils.UniqueIgnoringCase(slices.Concat(queryArtists, utils.FlattenArtistNames(opts.Artists)))
+		imgid, imgSrc, imgErr := FetchAndCacheAlbumImage(ctx, opts.SkipCacheImage, images.AlbumImageOpts{
+			Artists:           queryArtists,
+			MatchArtists:      matchArtists,
+			Album:             release.Title,
+			ReleaseMbzID:      &opts.ReleaseMbzID,
+			ReleaseGroupMbzID: &opts.ReleaseGroupMbzID,
 		})
-
-		if err == nil && imgUrl != "" {
-			imgid = uuid.New()
-			if !opts.SkipCacheImage {
-				l.Debug().Msg("Downloading album image from source...")
-				err = imagecache.DownloadImage(imgid, imgUrl)
-				if err != nil {
-					l.Err(err).Msg("createOrUpdateAlbumWithMbzReleaseID: failed to cache image")
-				}
-			}
-		}
-
-		if err != nil {
-			l.Debug().Msgf("createOrUpdateAlbumWithMbzReleaseID: failed to get album images for %s: %s", release.Title, err.Error())
+		if imgErr != nil {
+			l.Debug().Err(imgErr).Str("album", release.Title).Msg("createOrUpdateAlbumWithMbzReleaseID: failed to get album image")
 		}
 
 		album, err = d.SaveAlbum(ctx, db.SaveAlbumOpts{
@@ -150,7 +140,7 @@ func createOrUpdateAlbumWithMbzReleaseID(ctx context.Context, d db.AlbumStore, o
 			ArtistIDs:      utils.FlattenArtistIDs(opts.Artists),
 			VariousArtists: variousArtists,
 			Image:          imgid,
-			ImageSrc:       imgUrl,
+			ImageSrc:       imgSrc,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("createOrUpdateAlbumWithMbzReleaseID: %w", err)
@@ -209,24 +199,17 @@ func matchAlbumByTitle(ctx context.Context, d db.AlbumStore, opts AssociateAlbum
 	} else if !errors.Is(err, db.ErrNotFound) {
 		return nil, fmt.Errorf("matchAlbumByTitle: %w", err)
 	} else {
-		var imgid uuid.UUID
-		imgUrl, err := images.GetAlbumImage(ctx, images.AlbumImageOpts{
-			Artists:      utils.FlattenArtistNames(opts.Artists),
-			Album:        opts.ReleaseName,
-			ReleaseMbzID: &opts.ReleaseMbzID,
+		queryArtists := canonicalArtistNames(opts.Artists)
+		matchArtists := utils.UniqueIgnoringCase(slices.Concat(queryArtists, utils.FlattenArtistNames(opts.Artists)))
+		imgid, imgSrc, imgErr := FetchAndCacheAlbumImage(ctx, opts.SkipCacheImage, images.AlbumImageOpts{
+			Artists:           queryArtists,
+			MatchArtists:      matchArtists,
+			Album:             releaseName,
+			ReleaseMbzID:      &opts.ReleaseMbzID,
+			ReleaseGroupMbzID: &opts.ReleaseGroupMbzID,
 		})
-		if err == nil && imgUrl != "" {
-			imgid = uuid.New()
-			if !opts.SkipCacheImage {
-				l.Debug().Msg("Downloading album image from source...")
-				err = imagecache.DownloadImage(imgid, imgUrl)
-				if err != nil {
-					l.Err(err).Msg("createOrUpdateAlbumWithMbzReleaseID: failed to cache image")
-				}
-			}
-		}
-		if err != nil {
-			l.Debug().AnErr("error", err).Msgf("matchAlbumByTitle: failed to get album images for %s", opts.ReleaseName)
+		if imgErr != nil {
+			l.Debug().Err(imgErr).Str("album", releaseName).Msg("matchAlbumByTitle: failed to get album image")
 		}
 
 		a, err = d.SaveAlbum(ctx, db.SaveAlbumOpts{
@@ -234,7 +217,7 @@ func matchAlbumByTitle(ctx context.Context, d db.AlbumStore, opts AssociateAlbum
 			ArtistIDs:     utils.FlattenArtistIDs(opts.Artists),
 			Image:         imgid,
 			MusicBrainzID: opts.ReleaseMbzID,
-			ImageSrc:      imgUrl,
+			ImageSrc:      imgSrc,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("matchAlbumByTitle: %w", err)
@@ -246,4 +229,14 @@ func matchAlbumByTitle(ctx context.Context, d db.AlbumStore, opts AssociateAlbum
 		ID:    a.ID,
 		Title: a.Title,
 	}, nil
+}
+
+func canonicalArtistNames(artists []*models.Artist) []string {
+	names := make([]string, 0, len(artists))
+	for _, a := range artists {
+		if a.Name != "" {
+			names = append(names, a.Name)
+		}
+	}
+	return names
 }

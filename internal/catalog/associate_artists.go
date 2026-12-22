@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/gabehf/koito/imagecache"
 	"github.com/gabehf/koito/internal/cfg"
 	"github.com/gabehf/koito/internal/db"
 	"github.com/gabehf/koito/internal/images"
@@ -126,28 +125,19 @@ func matchArtistsByMBIDMappings(ctx context.Context, d db.ArtistStore, opts Asso
 		if err != nil {
 			l.Warn().AnErr("error", err).Msg("matchArtistsByMBIDMappings: MusicBrainz unreachable, creating new artist with provided MusicBrainz ID mapping")
 
-			var imgid uuid.UUID
-			imgUrl, imgErr := images.GetArtistImage(ctx, images.ArtistImageOpts{
+			imgid, imgSrc, imgErr := FetchAndCacheArtistImage(ctx, opts.SkipCacheImage, images.ArtistImageOpts{
 				Aliases: []string{a.Artist},
+				MBID:    &a.Mbid,
 			})
-			if imgErr == nil && imgUrl != "" {
-				imgid = uuid.New()
-				if !opts.SkipCacheImage {
-					l.Debug().Msg("Downloading artist image from source...")
-					err = imagecache.DownloadImage(imgid, imgUrl)
-					if err != nil {
-						l.Err(err).Msg("Failed to cache image")
-					}
-				}
-			} else {
-				l.Err(imgErr).Msgf("matchArtistsByMBIDMappings: Failed to get artist image for artist '%s'", a.Artist)
+			if imgErr != nil {
+				l.Debug().Err(imgErr).Str("artist", a.Artist).Msg("matchArtistsByMBIDMappings: Failed to get artist image")
 			}
 
 			artist, err = d.SaveArtist(ctx, db.SaveArtistOpts{
 				Name:          a.Artist,
 				MusicBrainzID: a.Mbid,
 				Image:         imgid,
-				ImageSrc:      imgUrl,
+				ImageSrc:      imgSrc,
 			})
 			if err != nil {
 				l.Err(err).Msgf("matchArtistsByMBIDMappings: Failed to create artist '%s' in database", a.Artist)
@@ -239,21 +229,12 @@ func resolveAliasOrCreateArtist(ctx context.Context, mbzID uuid.UUID, names []st
 		}
 	}
 
-	var imgid uuid.UUID
-	imgUrl, err := images.GetArtistImage(ctx, images.ArtistImageOpts{
+	imgid, imgSrc, imgErr := FetchAndCacheArtistImage(ctx, opts.SkipCacheImage, images.ArtistImageOpts{
 		Aliases: aliases,
+		MBID:    &mbzID,
 	})
-	if err == nil && imgUrl != "" {
-		imgid = uuid.New()
-		if !opts.SkipCacheImage {
-			l.Debug().Msg("Downloading artist image from source...")
-			err = imagecache.DownloadImage(imgid, imgUrl)
-			if err != nil {
-				l.Err(err).Msg("Failed to cache image")
-			}
-		}
-	} else if err != nil {
-		l.Warn().AnErr("error", err).Msg("Failed to get artist image from ImageSrc")
+	if imgErr != nil {
+		l.Debug().Err(imgErr).Str("artist", canonical).Msg("Failed to get artist image")
 	}
 
 	u, err := d.SaveArtist(ctx, db.SaveArtistOpts{
@@ -261,7 +242,7 @@ func resolveAliasOrCreateArtist(ctx context.Context, mbzID uuid.UUID, names []st
 		Name:          canonical,
 		Aliases:       aliases,
 		Image:         imgid,
-		ImageSrc:      imgUrl,
+		ImageSrc:      imgSrc,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("resolveAliasOrCreateArtist: %w", err)
@@ -288,23 +269,13 @@ func matchArtistsByNames(ctx context.Context, names []string, existing []*models
 			continue
 		}
 		if errors.Is(err, db.ErrNotFound) {
-			var imgid uuid.UUID
-			imgUrl, err := images.GetArtistImage(ctx, images.ArtistImageOpts{
+			imgid, imgSrc, imgErr := FetchAndCacheArtistImage(ctx, opts.SkipCacheImage, images.ArtistImageOpts{
 				Aliases: []string{name},
 			})
-			if err == nil && imgUrl != "" {
-				imgid = uuid.New()
-				if !opts.SkipCacheImage {
-					l.Debug().Msg("Downloading artist image from source...")
-					err = imagecache.DownloadImage(imgid, imgUrl)
-					if err != nil {
-						l.Err(err).Msg("Failed to cache image")
-					}
-				}
-			} else if err != nil {
-				l.Debug().AnErr("error", err).Msgf("Failed to get artist images for %s", name)
+			if imgErr != nil {
+				l.Debug().Err(imgErr).Str("artist", name).Msg("Failed to get artist image")
 			}
-			a, err = d.SaveArtist(ctx, db.SaveArtistOpts{Name: name, Image: imgid, ImageSrc: imgUrl})
+			a, err = d.SaveArtist(ctx, db.SaveArtistOpts{Name: name, Image: imgid, ImageSrc: imgSrc})
 			if err != nil {
 				return nil, fmt.Errorf("matchArtistsByNames: %w", err)
 			}

@@ -42,7 +42,8 @@ type SubmitListenOpts struct {
 	// artist, release, release group, and track in DB
 	SkipSaveListen bool
 
-	// When true, skips caching the images and only stores the image url in the db
+	// When true, skips fetching and caching images so imported rows remain pending (NULL/NULL)
+	// until viewed in the UI.
 	SkipCacheImage bool
 
 	MbzCaller          mbz.MusicBrainzCaller
@@ -63,10 +64,6 @@ type SubmitListenOpts struct {
 	Client       string
 	IsNowPlaying bool
 }
-
-const (
-	ImageSourceUserUpload = "User Upload"
-)
 
 type submitListenStore interface {
 	db.ArtistStore
