@@ -31,8 +31,10 @@ const (
 )
 
 var (
-	appleMusicScriptPattern = regexp.MustCompile(`(?i)<script\b[^>]*\bsrc\s*=\s*["'](/assets/index[A-Za-z0-9._~-]+\.js)["']`)
-	appleMusicTokenPattern  = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+`)
+	appleMusicScriptPattern  = regexp.MustCompile(`(?i)<script\b[^>]*\bsrc\s*=\s*["'](/assets/index[A-Za-z0-9._~-]+\.js)["']`)
+	appleMusicTokenPattern   = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+`)
+	// Normalize spaces between dotted initials for matching (e.g. "M. M. Keravani" and "M.M. Keravani")
+	appleMusicArtistInitials = regexp.MustCompile(`\b(?:[a-z]\.\s*)+[a-z]\.`)
 )
 
 type appleMusicClient struct {
@@ -487,7 +489,22 @@ func matchAppleMusicAlbum(l *zerolog.Logger, albums []appleMusicAlbum, artists, 
 			l.Debug().Str("candidate", a.Name).Strs("targets", titles).Str("reason", "title_mismatch").Msg("Apple Music album skipped")
 			continue
 		}
-		artistScore := artworkTextMatch(artists, a.ArtistName, normalizeArtworkTextFallback)
+		artistScore := artworkTextMatch(artists, a.ArtistName, normalizeAppleMusicAlbumArtist)
+		if artistScore > 0 {
+			artistScore++
+		} else {
+			// Apple can return multiple album artists in one artistName (e.g. "Drake & 21 Savage").
+			// Match individual credits only as a weaker fallback than matching the full credit.
+			credits := strings.Split(a.ArtistName, " & ")
+			if len(credits) > 1 {
+				for _, credit := range credits {
+					if artworkTextMatch(artists, credit, normalizeAppleMusicAlbumArtist) > 0 {
+						artistScore = 1
+						break
+					}
+				}
+			}
+		}
 		if artistScore == 0 && (!allowVarious || normalizeMatchText(a.ArtistName) != "various artists") {
 			l.Debug().Str("candidate", a.Name).Str("artist", a.ArtistName).Strs("targets", artists).Str("reason", "artist_mismatch").Msg("Apple Music album skipped")
 			continue
@@ -503,7 +520,7 @@ func matchAppleMusicAlbum(l *zerolog.Logger, albums []appleMusicAlbum, artists, 
 			l.Debug().Err(err).Str("candidate", a.Name).Str("artist", a.ArtistName).Str("reason", "invalid_artwork").Msg("Apple Music album skipped")
 			continue
 		}
-		score := titleScore*3 + artistScore
+		score := titleScore*4 + artistScore
 		if score > bestScore {
 			bestImage, bestScore = image, score
 			bestTitle, bestArtist = a.Name, a.ArtistName
@@ -514,6 +531,13 @@ func matchAppleMusicAlbum(l *zerolog.Logger, albums []appleMusicAlbum, artists, 
 		return bestImage, nil
 	}
 	return "", invalidArtwork
+}
+
+func normalizeAppleMusicAlbumArtist(s string) string {
+	s = normalizeArtworkTextFallback(s)
+	return appleMusicArtistInitials.ReplaceAllStringFunc(s, func(initials string) string {
+		return strings.ReplaceAll(initials, " ", "")
+	})
 }
 
 func appleMusicArtworkURL(template string, width, height int) (string, error) {

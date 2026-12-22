@@ -384,6 +384,60 @@ func TestAppleMusicAlbumMatching(t *testing.T) {
 	}
 }
 
+func TestAppleMusicAlbumJointArtistCredits(t *testing.T) {
+	const artwork = "https://is1.mzstatic.com/{w}x{h}.jpg"
+	l := zerolog.Nop()
+	for _, tt := range []struct {
+		name, title, candidate, artist, want string
+		targets                              []string
+	}{
+		{"joint album", "Her Loss", "Her Loss", "Drake & 21 Savage", "https://is1.mzstatic.com/1200x1200.jpg", []string{"Drake", "21 Savage"}},
+		{"joint primary artist", "Her Loss", "Her Loss", "Drake & 21 Savage", "https://is1.mzstatic.com/1200x1200.jpg", []string{"21 Savage"}},
+		{"initials and aliases", "Baahubali Ost - Volume 3 (Original Motion Picture Soundtrack)", "Baahubali Ost - Volume 3 (Original Motion Picture Soundtrack)", "M.M. Keeravani & Traditional", "https://is1.mzstatic.com/1200x1200.jpg", []string{"M. M. Keeravaani", "M. M. Keeravani"}},
+		{"single artist initials", "Album", "Album", "M.M. Keeravani", "https://is1.mzstatic.com/1200x1200.jpg", []string{"M. M. Keeravani"}},
+		{"unrelated credits", "Her Loss", "Her Loss", "Other & Another", "", []string{"Drake"}},
+		{"no substring match", "Her Loss", "Her Loss", "Drake Bell & Another", "", []string{"Drake"}},
+		{"wrong album", "Her Loss", "Different album", "Drake & 21 Savage", "", []string{"Drake"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := matchAppleMusicAlbum(&l, []appleMusicAlbum{appleTestAlbum(tt.candidate, tt.artist, artwork)}, tt.targets, []string{tt.title}, false)
+			if err != nil || got != tt.want {
+				t.Fatalf("got %q, %v; want %q", got, err, tt.want)
+			}
+		})
+	}
+}
+
+func TestAppleMusicAlbumPrefersFullArtistCredit(t *testing.T) {
+	l := zerolog.Nop()
+	albums := []appleMusicAlbum{
+		appleTestAlbum("Album", "Drake & 21 Savage", "https://is1.mzstatic.com/joint/{w}x{h}.jpg"),
+		appleTestAlbum("Album", "Drake", "https://is1.mzstatic.com/exact/{w}x{h}.jpg"),
+	}
+	got, err := matchAppleMusicAlbum(&l, albums, []string{"Drake"}, []string{"Album"}, false)
+	if err != nil || got != "https://is1.mzstatic.com/exact/1200x1200.jpg" {
+		t.Fatalf("got %q, %v", got, err)
+	}
+
+	albums = []appleMusicAlbum{
+		appleTestAlbum("Album", "Beyonce & Other", "https://is1.mzstatic.com/joint/{w}x{h}.jpg"),
+		appleTestAlbum("Album", "Beyonce", "https://is1.mzstatic.com/full/{w}x{h}.jpg"),
+	}
+	got, err = matchAppleMusicAlbum(&l, albums, []string{"Beyoncé"}, []string{"Album"}, false)
+	if err != nil || got != "https://is1.mzstatic.com/full/1200x1200.jpg" {
+		t.Fatalf("normalized full credit: got %q, %v", got, err)
+	}
+
+	albums = []appleMusicAlbum{
+		appleTestAlbum("Album [Remix]", "Drake", "https://is1.mzstatic.com/fallback/{w}x{h}.jpg"),
+		appleTestAlbum("Album (Remix)", "Various Artists", "https://is1.mzstatic.com/exact/{w}x{h}.jpg"),
+	}
+	got, err = matchAppleMusicAlbum(&l, albums, []string{"Drake"}, []string{"Album (Remix)"}, true)
+	if err != nil || got != "https://is1.mzstatic.com/exact/1200x1200.jpg" {
+		t.Fatalf("exact title: got %q, %v", got, err)
+	}
+}
+
 func TestAppleMusicDebugLogging(t *testing.T) {
 	token := appleTestToken("WebPlayKid", "AMPWebPlay", time.Now().Add(time.Hour))
 	client := appleTestClient(t, func(w http.ResponseWriter, r *http.Request) {
