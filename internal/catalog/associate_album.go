@@ -127,6 +127,7 @@ func createOrUpdateAlbumWithMbzReleaseID(ctx context.Context, d db.AlbumStore, o
 			Artists:           queryArtists,
 			MatchArtists:      matchArtists,
 			Album:             release.Title,
+			AlbumAliases:      []string{opts.ReleaseName},
 			ReleaseMbzID:      &opts.ReleaseMbzID,
 			ReleaseGroupMbzID: &opts.ReleaseGroupMbzID,
 		})

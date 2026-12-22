@@ -192,10 +192,16 @@ func EnsureAlbumImage(ctx context.Context, store db.AlbumStore, albumID int32) (
 		matchArtists = utils.UniqueIgnoringCase(matchArtists)
 	}
 
+	var albumAliases []string
+	if rows, err := store.GetAllAlbumAliases(ctx, album.ID); err == nil && len(rows) > 0 {
+		albumAliases = utils.FlattenAliases(rows)
+	}
+
 	imgID, imgSrc, fetchErr := FetchAndCacheAlbumImage(ctx, false, images.AlbumImageOpts{
 		Artists:      queryArtists,
 		MatchArtists: matchArtists,
 		Album:        album.Title,
+		AlbumAliases: albumAliases,
 		ReleaseMbzID: album.MbzID,
 	})
 	if imgID != uuid.Nil {
