@@ -15,7 +15,7 @@ RUN yarn run build
 
 RUN find ./build/client -type f \( -name "*.js" -o -name "*.css" -o -name "*.html" -o -name "*.svg" \) -exec gzip -k -9 {} \;
 
-FROM golang:1.25-alpine AS backend
+FROM golang:1.26-alpine3.24 AS backend
 
 ARG KOITO_VERSION
 ENV CGO_ENABLED=1
@@ -33,7 +33,7 @@ COPY . .
 RUN go build -ldflags "-s -w -X main.Version=$KOITO_VERSION" -o app ./cmd/api
 
 
-FROM alpine:3.21 AS final
+FROM alpine:3.24 AS final
 
 WORKDIR /app
 
