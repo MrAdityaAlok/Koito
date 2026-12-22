@@ -189,6 +189,7 @@ func (s *Sqlite) artistsWithAliasesForTrack(ctx context.Context, trackID int32) 
 		}
 		a.MbzID = parseNullableUUID(mbzID)
 		a.Image = parseNullableUUID(image)
+		a.ImageSource = imageSrc.String
 		aliases, err := s.getAliasesForEntity(ctx, "artist_aliases", "artist_id", a.ID)
 		if err != nil {
 			return nil, err
