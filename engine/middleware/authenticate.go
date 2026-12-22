@@ -86,7 +86,7 @@ func Authenticate(store db.UserStore, mode AuthMode) func(http.Handler) http.Han
 }
 
 func validateSession(ctx context.Context, store db.UserStore, r *http.Request) (*models.User, error) {
-	l := logger.FromContext(r.Context())
+	l := logger.FromContext(ctx)
 
 	l.Debug().Msgf("ValidateSession: Checking user authentication via session cookie")
 
@@ -105,7 +105,7 @@ func validateSession(ctx context.Context, store db.UserStore, r *http.Request) (
 
 	l.Debug().Msg("ValidateSession: Retrieved login cookie from request")
 
-	u, err := store.GetUserBySession(r.Context(), sid)
+	u, err := store.GetUserBySession(ctx, sid)
 	if err != nil {
 		l.Err(fmt.Errorf("ValidateSession: %w", err)).Msg("Error accessing database")
 		return nil, errors.New("internal server error")
@@ -115,12 +115,9 @@ func validateSession(ctx context.Context, store db.UserStore, r *http.Request) (
 		return nil, errors.New("no user with session id found")
 	}
 
-	ctx = context.WithValue(r.Context(), UserContextKey, u)
-	r = r.WithContext(ctx)
-
 	l.Debug().Msgf("ValidateSession: Refreshing session for user '%s'", u.Username)
 
-	store.RefreshSession(r.Context(), sid, time.Now().Add(30*24*time.Hour))
+	store.RefreshSession(ctx, sid, time.Now().Add(30*24*time.Hour))
 
 	l.Debug().Msgf("ValidateSession: Refreshed session for user '%s'", u.Username)
 
@@ -154,9 +151,6 @@ func validateAPIKey(ctx context.Context, store db.UserStore, r *http.Request) (*
 		l.Debug().Msg("ValidateApiKey: API key does not exist")
 		return nil, errors.New("authorization token is invalid")
 	}
-
-	ctx = context.WithValue(r.Context(), UserContextKey, u)
-	r = r.WithContext(ctx)
 
 	return u, nil
 }
