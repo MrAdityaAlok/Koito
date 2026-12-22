@@ -32,6 +32,7 @@ const (
 	maxRateLimitCooldown     = 10 * time.Minute
 	maxLoggedBodyBytes       = 8 * 1024
 	maxResponseBodyBytes     = 2 << 20 // 2 MiB
+	maxAlternateAliases      = 3
 )
 
 type DeezerClient struct {
@@ -234,7 +235,7 @@ func (c *DeezerClient) classifyAPIError(apiErr *DeezerAPIError) error {
 
 func (c *DeezerClient) GetArtistImages(ctx context.Context, aliases []string) (string, error) {
 	l := logger.FromContext(ctx)
-	ordered := orderArtistAliases(aliases)
+	ordered := orderAliases("", aliases, maxAlternateAliases)
 	if len(ordered) == 0 {
 		return "", fmt.Errorf("GetArtistImages: %w", ErrNotFound)
 	}
@@ -255,9 +256,9 @@ func (c *DeezerClient) GetArtistImages(ctx context.Context, aliases []string) (s
 	return "", fmt.Errorf("GetArtistImages: %w", ErrNotFound)
 }
 
-func (c *DeezerClient) GetAlbumImages(ctx context.Context, queryArtists, matchArtists []string, album string) (string, error) {
-	album = strings.TrimSpace(album)
-	if album == "" {
+func (c *DeezerClient) GetAlbumImages(ctx context.Context, queryArtists, matchArtists []string, album string, albumAliases []string) (string, error) {
+	titles := orderAliases(album, albumAliases, maxAlternateAliases)
+	if len(titles) == 0 {
 		return "", fmt.Errorf("GetAlbumImages: %w", ErrNotFound)
 	}
 
@@ -271,18 +272,19 @@ func (c *DeezerClient) GetAlbumImages(ctx context.Context, queryArtists, matchAr
 	}
 
 	l := logger.FromContext(ctx)
-	queries := albumSearchQueries(qArtists, album)
-	for _, sq := range queries {
-		resp := new(DeezerAlbumResponse)
-		err := c.getEntity(ctx, fmt.Sprintf(albumImageEndpoint, url.QueryEscape(sq.query)), resp)
-		if err != nil {
-			if errors.Is(err, ErrNotFound) {
-				continue
+	for _, title := range titles {
+		for _, sq := range albumSearchQueries(qArtists, title) {
+			resp := new(DeezerAlbumResponse)
+			err := c.getEntity(ctx, fmt.Sprintf(albumImageEndpoint, url.QueryEscape(sq.query)), resp)
+			if err != nil {
+				if errors.Is(err, ErrNotFound) {
+					continue
+				}
+				return "", fmt.Errorf("GetAlbumImages: %w", err)
 			}
-			return "", fmt.Errorf("GetAlbumImages: %w", err)
-		}
-		if img := matchDeezerAlbum(l, resp.Data, mArtists, album, sq.allowVarious); img != "" {
-			return img, nil
+			if img := matchDeezerAlbum(l, resp.Data, mArtists, titles, sq.allowVarious); img != "" {
+				return img, nil
+			}
 		}
 	}
 	return "", fmt.Errorf("GetAlbumImages: %w", ErrNotFound)
@@ -338,10 +340,13 @@ func matchDeezerArtist(l *zerolog.Logger, artists []DeezerArtist, target string)
 	return ""
 }
 
-// matchDeezerAlbum requires exact normalized title equality (no edition stripping)
-// and prefers matching any artist in matchArtists over "Various Artists".
-func matchDeezerAlbum(l *zerolog.Logger, albums []DeezerAlbum, matchArtists []string, album string, allowVarious bool) string {
-	normAlbum := normalizeMatchText(album)
+// matchDeezerAlbum requires exact normalized equality with one of the album's stored titles
+// (no edition stripping) and prefers matching matchArtists over "Various Artists".
+func matchDeezerAlbum(l *zerolog.Logger, albums []DeezerAlbum, matchArtists, matchTitles []string, allowVarious bool) string {
+	normTitles := make([]string, len(matchTitles))
+	for i, t := range matchTitles {
+		normTitles[i] = normalizeMatchText(t)
+	}
 	normArtists := make([]string, len(matchArtists))
 	for i, a := range matchArtists {
 		normArtists[i] = normalizeMatchText(a)
@@ -349,8 +354,8 @@ func matchDeezerAlbum(l *zerolog.Logger, albums []DeezerAlbum, matchArtists []st
 
 	variousMatch := ""
 	for _, v := range albums {
-		if normalizeMatchText(v.Title) != normAlbum {
-			l.Debug().Str("candidate", v.Title).Str("target", album).Str("reason", "title_mismatch").Msg("Deezer album skipped")
+		if !containsString(normTitles, normalizeMatchText(v.Title)) {
+			l.Debug().Str("candidate", v.Title).Strs("targets", matchTitles).Str("reason", "title_mismatch").Msg("Deezer album skipped")
 			continue
 		}
 		img := selectBestDeezerImage(v.CoverXL, v.CoverBig, v.CoverMd, v.CoverSm)
@@ -360,7 +365,7 @@ func matchDeezerAlbum(l *zerolog.Logger, albums []DeezerAlbum, matchArtists []st
 		}
 		candArtist := normalizeMatchText(v.Artist.Name)
 		if containsString(normArtists, candArtist) {
-			l.Debug().Str("album", album).Str("artist", v.Artist.Name).Str("image", img).Msg("Deezer album matched")
+			l.Debug().Str("album", v.Title).Str("artist", v.Artist.Name).Str("image", img).Msg("Deezer album matched")
 			return img
 		}
 		if allowVarious && candArtist == "various artists" && variousMatch == "" {
@@ -370,7 +375,7 @@ func matchDeezerAlbum(l *zerolog.Logger, albums []DeezerAlbum, matchArtists []st
 		l.Debug().Str("candidate", v.Title).Str("artist", v.Artist.Name).Str("reason", "artist_mismatch").Msg("Deezer album skipped")
 	}
 	if variousMatch != "" {
-		l.Debug().Str("album", album).Str("artist", "Various Artists").Str("image", variousMatch).Msg("Deezer album matched")
+		l.Debug().Strs("targets", matchTitles).Str("artist", "Various Artists").Str("image", variousMatch).Msg("Deezer album matched")
 	}
 	return variousMatch
 }
@@ -400,10 +405,36 @@ func normalizeMatchText(s string) string {
 	return strings.ToLower(strings.Join(strings.Fields(s), " "))
 }
 
-func orderArtistAliases(aliases []string) []string {
-	cleaned := cleanUniqueStrings(aliases)
+// orderAliases returns primary (when non-empty) followed by up to maxExtras unique alternates,
+// ordered ASCII/romanized first then non-ASCII. Deduplicates using normalizeMatchText.
+func orderAliases(primary string, aliases []string, maxExtras int) []string {
+	out := make([]string, 0, len(aliases)+1)
+	seen := make(map[string]struct{}, len(aliases)+1)
+	if p := strings.TrimSpace(primary); p != "" {
+		out = append(out, p)
+		seen[normalizeMatchText(p)] = struct{}{}
+	}
+
+	cleaned := make([]string, 0, len(aliases))
+	for _, a := range aliases {
+		a = strings.TrimSpace(a)
+		if a == "" {
+			continue
+		}
+		key := normalizeMatchText(a)
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		cleaned = append(cleaned, a)
+	}
+
 	ascii := utils.RemoveNonAscii(cleaned)
-	return append(ascii, utils.RemoveInBoth(cleaned, ascii)...)
+	ordered := append(ascii, utils.RemoveInBoth(cleaned, ascii)...)
+	if maxExtras > 0 && len(ordered) > maxExtras {
+		ordered = ordered[:maxExtras]
+	}
+	return append(out, ordered...)
 }
 
 func cleanUniqueStrings(values []string) []string {

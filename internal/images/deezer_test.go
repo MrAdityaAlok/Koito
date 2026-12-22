@@ -64,6 +64,7 @@ func TestGetAlbumImages(t *testing.T) {
 		queryArtists []string
 		matchArtists []string
 		album        string
+		albumAliases []string
 		results      map[string][]DeezerAlbum
 		want         string
 		wantQueries  []string
@@ -148,6 +149,33 @@ func TestGetAlbumImages(t *testing.T) {
 			wantQueries:  nil,
 		},
 		{
+			name:         "falls back to album alias with ASCII ordered first",
+			queryArtists: []string{"Artist"},
+			album:        "Primary",
+			albumAliases: []string{"日本語", "Romanized", "Primary"},
+			results:      map[string][]DeezerAlbum{"Romanized Artist": {testAlbum("Romanized", "Artist", "rom.jpg")}},
+			want:         "rom.jpg",
+			wantQueries:  []string{"Primary Artist", "Primary", "Romanized Artist"},
+		},
+		{
+			name:         "matches album alias returned by primary query in one request",
+			queryArtists: []string{"Artist"},
+			album:        "Primary",
+			albumAliases: []string{"Alt Title"},
+			results:      map[string][]DeezerAlbum{"Primary Artist": {testAlbum("Alt Title", "Artist", "alt.jpg")}},
+			want:         "alt.jpg",
+			wantQueries:  []string{"Primary Artist"},
+		},
+		{
+			name:         "caps alternate album aliases at 3",
+			queryArtists: []string{"Artist"},
+			album:        "Primary",
+			albumAliases: []string{"A1", "A2", "A3", "A4"},
+			results:      map[string][]DeezerAlbum{},
+			want:         "",
+			wantQueries:  []string{"Primary Artist", "Primary", "A1 Artist", "A1", "A2 Artist", "A2", "A3 Artist", "A3"},
+		},
+		{
 			name:         "deduplicates artists ignoring case",
 			queryArtists: []string{"Meltt", "meltt", "  MELTT  ", ""},
 			album:        "Pathways",
@@ -160,7 +188,7 @@ func TestGetAlbumImages(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c, queries := newAlbumSearchClient(t, tt.results)
-			got, err := c.GetAlbumImages(context.Background(), tt.queryArtists, tt.matchArtists, tt.album)
+			got, err := c.GetAlbumImages(context.Background(), tt.queryArtists, tt.matchArtists, tt.album, tt.albumAliases)
 			if got != tt.want {
 				t.Errorf("GetAlbumImages() = %q, want %q", got, tt.want)
 			}
@@ -215,7 +243,7 @@ func TestDeezerAPIErrorClassificationAndGlobalCooldown(t *testing.T) {
 			})
 		})
 
-		_, err := c.GetAlbumImages(context.Background(), []string{"Tame Impala"}, nil, "Currents")
+		_, err := c.GetAlbumImages(context.Background(), []string{"Tame Impala"}, nil, "Currents", nil)
 		if !errors.Is(err, ErrRateLimited) {
 			t.Fatalf("expected ErrRateLimited, got %v", err)
 		}
@@ -224,7 +252,7 @@ func TestDeezerAPIErrorClassificationAndGlobalCooldown(t *testing.T) {
 		}
 
 		// Subsequent call must short-circuit without hitting HTTP during cooldown.
-		_, err = c.GetAlbumImages(context.Background(), []string{"Other"}, nil, "Album")
+		_, err = c.GetAlbumImages(context.Background(), []string{"Other"}, nil, "Album", nil)
 		if !errors.Is(err, ErrRateLimited) {
 			t.Fatalf("expected ErrRateLimited during cooldown, got %v", err)
 		}
@@ -240,7 +268,7 @@ func TestDeezerAPIErrorClassificationAndGlobalCooldown(t *testing.T) {
 			})
 		})
 
-		_, err := c.GetAlbumImages(context.Background(), []string{"Meltt"}, nil, "Pathways")
+		_, err := c.GetAlbumImages(context.Background(), []string{"Meltt"}, nil, "Pathways", nil)
 		if !errors.Is(err, ErrNotFound) {
 			t.Fatalf("expected ErrNotFound, got %v", err)
 		}
@@ -252,7 +280,7 @@ func TestDeezerAPIErrorClassificationAndGlobalCooldown(t *testing.T) {
 			http.Error(w, "rate limited", http.StatusTooManyRequests)
 		})
 
-		_, err := c.GetAlbumImages(context.Background(), []string{"Meltt"}, nil, "Pathways")
+		_, err := c.GetAlbumImages(context.Background(), []string{"Meltt"}, nil, "Pathways", nil)
 		if !errors.Is(err, ErrRateLimited) {
 			t.Fatalf("expected ErrRateLimited, got %v", err)
 		}
@@ -266,7 +294,7 @@ func TestDeezerAPIErrorClassificationAndGlobalCooldown(t *testing.T) {
 			w.Write([]byte("<html>gateway error</html>"))
 		})
 
-		_, err := c.GetAlbumImages(context.Background(), []string{"Meltt"}, nil, "Pathways")
+		_, err := c.GetAlbumImages(context.Background(), []string{"Meltt"}, nil, "Pathways", nil)
 		if err == nil || errors.Is(err, ErrNotFound) {
 			t.Fatalf("expected transient error, got %v", err)
 		}
@@ -280,7 +308,7 @@ func TestDeezerAPIErrorClassificationAndGlobalCooldown(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 
-		_, err := c.GetAlbumImages(ctx, []string{"Meltt"}, nil, "Pathways")
+		_, err := c.GetAlbumImages(ctx, []string{"Meltt"}, nil, "Pathways", nil)
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("expected context.Canceled, got %v", err)
 		}
@@ -299,7 +327,7 @@ func TestDeezerAuthHeader(t *testing.T) {
 		})
 		c.authHeader = "Bearer secret-key"
 
-		_, err := c.GetAlbumImages(context.Background(), []string{"Meltt"}, nil, "Pathways")
+		_, err := c.GetAlbumImages(context.Background(), []string{"Meltt"}, nil, "Pathways", nil)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -315,7 +343,7 @@ func TestDeezerAuthHeader(t *testing.T) {
 			json.NewEncoder(w).Encode(DeezerAlbumResponse{Data: []DeezerAlbum{testAlbum("Pathways", "Meltt", "meltt.jpg")}})
 		})
 
-		_, err := c.GetAlbumImages(context.Background(), []string{"Meltt"}, nil, "Pathways")
+		_, err := c.GetAlbumImages(context.Background(), []string{"Meltt"}, nil, "Pathways", nil)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}

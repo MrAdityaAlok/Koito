@@ -62,6 +62,7 @@ type AlbumImageOpts struct {
 	// Defaults to Artists when empty.
 	MatchArtists      []string
 	Album             string
+	AlbumAliases      []string
 	ReleaseMbzID      *uuid.UUID
 	ReleaseGroupMbzID *uuid.UUID
 }
@@ -200,7 +201,7 @@ func GetAlbumImage(ctx context.Context, opts AlbumImageOpts) (string, error) {
 		}
 	}
 	if imgsrc.deezerEnabled {
-		img, err := imgsrc.deezerC.GetAlbumImages(ctx, opts.Artists, opts.MatchArtists, opts.Album)
+		img, err := imgsrc.deezerC.GetAlbumImages(ctx, opts.Artists, opts.MatchArtists, opts.Album, opts.AlbumAliases)
 		if err != nil {
 			l.Debug().Err(err).Msg("GetAlbumImage: Deezer lookup failed")
 			transientErr = recordTransientErr(transientErr, err)
