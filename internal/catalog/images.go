@@ -28,6 +28,8 @@ const (
 	ImageSourceUnavailable = "NA"
 )
 
+var ErrImageLookupConflict = errors.New("image state or metadata changed during lookup")
+
 // BuildArtistImageList builds API image URLs reflecting the artist's DB image state.
 func BuildArtistImageList(artistID int32, imageID *uuid.UUID, imageSource string) models.ImageList {
 	return buildImageList("artist", artistID, imageID, imageSource)
@@ -173,23 +175,7 @@ func EnsureAlbumImage(ctx context.Context, store db.AlbumStore, albumID int32) (
 		return uuid.Nil, ImageSourceUnavailable, images.ErrNotFound
 	}
 
-	var queryArtists, matchArtists []string
-	for _, artist := range album.Artists {
-		queryArtists = append(queryArtists, artist.Name)
-	}
-	matchArtists = append(matchArtists, queryArtists...)
-	for _, artist := range album.Artists {
-		matchArtists = append(matchArtists, artist.Aliases...)
-	}
-	matchArtists = utils.UniqueIgnoringCase(matchArtists)
-
-	imgID, imgSrc, fetchErr := FetchAndCacheAlbumImage(ctx, false, images.AlbumImageOpts{
-		Artists:      queryArtists,
-		MatchArtists: matchArtists,
-		Album:        album.Title,
-		AlbumAliases: album.Aliases,
-		ReleaseMbzID: album.MBID,
-	})
+	imgID, imgSrc, fetchErr := FetchAndCacheAlbumImage(ctx, false, albumImageOpts(album))
 	if imgID != uuid.Nil {
 		if err := storeFetchedImage(ctx, imgID, imgSrc, func(ctx context.Context, image uuid.UUID, source string) (bool, error) {
 			return store.SaveAlbumImageLookup(ctx, albumID, album.Snapshot, image, source)
@@ -204,10 +190,58 @@ func EnsureAlbumImage(ctx context.Context, store db.AlbumStore, albumID int32) (
 			return uuid.Nil, "", fmt.Errorf("mark album image unavailable: %w", err)
 		}
 		if !saved {
-			return uuid.Nil, "", errors.New("album image state or metadata changed during lookup")
+			return uuid.Nil, "", ErrImageLookupConflict
 		}
 	}
 	return uuid.Nil, imgSrc, fetchErr
+}
+
+func albumImageOpts(album *db.AlbumImageLookup) images.AlbumImageOpts {
+	var queryArtists, matchArtists []string
+	for _, artist := range album.Artists {
+		queryArtists = append(queryArtists, artist.Name)
+	}
+	matchArtists = append(matchArtists, queryArtists...)
+	for _, artist := range album.Artists {
+		matchArtists = append(matchArtists, artist.Aliases...)
+	}
+	matchArtists = utils.UniqueIgnoringCase(matchArtists)
+
+	return images.AlbumImageOpts{
+		Artists:      queryArtists,
+		MatchArtists: matchArtists,
+		Album:        album.Title,
+		AlbumAliases: album.Aliases,
+		ReleaseMbzID: album.MBID,
+	}
+}
+
+func RefreshArtistImage(ctx context.Context, store db.ArtistStore, artistID int32) error {
+	artist, err := store.GetArtistImageLookup(ctx, artistID)
+	if err != nil {
+		return err
+	}
+	image, source, err := FetchAndCacheArtistImage(ctx, false, images.ArtistImageOpts{Aliases: artist.Aliases, MBID: artist.MBID})
+	if err != nil {
+		return err
+	}
+	return storeFetchedImage(ctx, image, source, func(ctx context.Context, image uuid.UUID, source string) (bool, error) {
+		return store.ReplaceArtistImageLookup(ctx, artistID, artist, image, source)
+	})
+}
+
+func RefreshAlbumImage(ctx context.Context, store db.AlbumStore, albumID int32) error {
+	album, err := store.GetAlbumImageLookup(ctx, albumID)
+	if err != nil {
+		return err
+	}
+	image, source, err := FetchAndCacheAlbumImage(ctx, false, albumImageOpts(album))
+	if err != nil {
+		return err
+	}
+	return storeFetchedImage(ctx, image, source, func(ctx context.Context, image uuid.UUID, source string) (bool, error) {
+		return store.ReplaceAlbumImageLookup(ctx, albumID, album, image, source)
+	})
 }
 
 func storeFetchedImage(ctx context.Context, image uuid.UUID, source string, save func(context.Context, uuid.UUID, string) (bool, error)) error {
@@ -216,7 +250,7 @@ func storeFetchedImage(ctx context.Context, image uuid.UUID, source string, save
 		return nil
 	}
 	if err == nil {
-		err = errors.New("image state or metadata changed during lookup")
+		err = ErrImageLookupConflict
 	}
 	if cleanupErr := imagecache.DeleteImage(image); cleanupErr != nil {
 		return errors.Join(err, cleanupErr)

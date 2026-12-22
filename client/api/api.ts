@@ -89,6 +89,18 @@ function replaceImage(
   });
 }
 
+async function refreshImage(
+  type: "artist" | "album",
+  id: number,
+): Promise<void> {
+  const response = await fetch(`/apis/web/v1/${type}/${id}/image/refresh`, {
+    method: "POST",
+  });
+  if (!response.ok) {
+    await handleJson<void>(response);
+  }
+}
+
 function mergeTracks(from: number, to: number): Promise<Response> {
   return fetch(`/apis/web/v1/track/${to}/merge`, {
     method: "POST",
@@ -292,6 +304,7 @@ export {
   getTopAlbums,
   search,
   replaceImage,
+  refreshImage,
   mergeTracks,
   mergeAlbums,
   mergeArtists,

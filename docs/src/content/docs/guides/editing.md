@@ -28,6 +28,8 @@ The easiest way to replace an image is to simply drag an image file from your co
 
 The other way to replace images is using the Replace Image option, which is the second editing option in the list, to provide a URL to the image you want to use.
 
+When logged in, use the Refresh Image option in the editing toolbar on artist and album pages to search the enabled artwork providers again. This can replace an existing or uploaded image; if the search fails, the current image is kept.
+
 Note that you can only edit images on an artist or album page, as the image shown for a track is the same as the image of the album it belongs to.
 
 #### Merging Items

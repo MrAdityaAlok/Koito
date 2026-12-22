@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from "react";
 import { average } from "color.js";
-import { type ImageList, type SearchResponse } from "api/api";
+import { refreshImage, type ImageList, type SearchResponse } from "api/api";
 import ImageDropHandler from "~/components/ImageDropHandler";
-import { Edit, ImageIcon, Merge, Plus, Trash } from "lucide-react";
+import { Edit, ImageIcon, Merge, Plus, RefreshCw, Trash } from "lucide-react";
 import { useAppContext } from "~/providers/AppProvider";
 import MergeModal from "~/components/modals/MergeModal";
 import ImageReplaceModal from "~/components/modals/ImageReplaceModal";
@@ -54,6 +54,8 @@ export default function MediaLayout(props: Props) {
   const [imageModalOpen, setImageModalOpen] = useState(false);
   const [renameModalOpen, setRenameModalOpen] = useState(false);
   const [addListenModalOpen, setAddListenModalOpen] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshError, setRefreshError] = useState("");
   const { user } = useAppContext();
 
   useEffect(() => {
@@ -64,6 +66,23 @@ export default function MediaLayout(props: Props) {
 
   const replaceImageCallback = () => {
     window.location.reload();
+  };
+
+  const refreshArtwork = async () => {
+    setRefreshing(true);
+    setRefreshError("");
+    try {
+      await refreshImage(
+        props.type === "Artist" ? "artist" : "album",
+        props.id,
+      );
+      window.location.reload();
+    } catch (error) {
+      setRefreshError(
+        error instanceof Error ? error.message : "Image refresh failed",
+      );
+      setRefreshing(false);
+    }
   };
 
   const title = `${props.title} - Koito`;
@@ -123,6 +142,9 @@ export default function MediaLayout(props: Props) {
               </h5>
             </div>
             <div className="flex flex-col gap-1.5 items-start">
+              {refreshError && (
+                <p className="error" role="alert">{refreshError}</p>
+              )}
               {props.subContent}
               {props.listenCount > 0 && (
                 <p>
@@ -195,6 +217,25 @@ export default function MediaLayout(props: Props) {
                     <ImageIcon
                       size={iconSize}
                       className="hover:stroke-(--color-fg-secondary)"
+                    />
+                  </button>
+                )}
+                {props.type !== "Track" && (
+                  <button
+                    type="button"
+                    title="Refresh Image"
+                    aria-label="Refresh Image"
+                    disabled={refreshing}
+                    onClick={refreshArtwork}
+                    className="hover:cursor-pointer disabled:opacity-50"
+                  >
+                    <RefreshCw
+                      size={iconSize}
+                      className={
+                        refreshing
+                          ? "animate-spin"
+                          : "hover:stroke-(--color-fg-secondary)"
+                      }
                     />
                   </button>
                 )}

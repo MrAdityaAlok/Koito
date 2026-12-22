@@ -22,6 +22,7 @@ type ArtistStore interface {
 	GetArtistImageState(ctx context.Context, id int32) (*ImageState, error)
 	GetArtistImageLookup(ctx context.Context, id int32) (*ArtistImageLookup, error)
 	SaveArtistImageLookup(ctx context.Context, id int32, snapshot string, image uuid.UUID, source string) (bool, error)
+	ReplaceArtistImageLookup(ctx context.Context, id int32, lookup *ArtistImageLookup, image uuid.UUID, source string) (bool, error)
 	SetPrimaryArtistAlias(ctx context.Context, id int32, alias string) error
 	SetPrimaryAlbumArtist(ctx context.Context, id int32, artistId int32, value bool) error
 	SetPrimaryTrackArtist(ctx context.Context, id int32, artistId int32, value bool) error
@@ -48,6 +49,7 @@ type AlbumStore interface {
 	GetAlbumImageState(ctx context.Context, id int32) (*ImageState, error)
 	GetAlbumImageLookup(ctx context.Context, id int32) (*AlbumImageLookup, error)
 	SaveAlbumImageLookup(ctx context.Context, id int32, snapshot string, image uuid.UUID, source string) (bool, error)
+	ReplaceAlbumImageLookup(ctx context.Context, id int32, lookup *AlbumImageLookup, image uuid.UUID, source string) (bool, error)
 	SetPrimaryAlbumAlias(ctx context.Context, id int32, alias string) error
 	AddArtistsToAlbum(ctx context.Context, opts AddArtistsToAlbumOpts) error
 	DeleteAlbum(ctx context.Context, id int32) error

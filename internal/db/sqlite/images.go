@@ -101,6 +101,31 @@ func (s *Sqlite) SaveAlbumImageLookup(ctx context.Context, id int32, snapshot st
 	return s.saveImageLookup(ctx, "releases", "r", albumImageSnapshot, id, snapshot, image, source)
 }
 
+func (s *Sqlite) ReplaceArtistImageLookup(ctx context.Context, id int32, lookup *db.ArtistImageLookup, image uuid.UUID, source string) (bool, error) {
+	return s.replaceImageLookup(ctx, "artists", "a", artistImageSnapshot, id, lookup.Snapshot, lookup.Image, lookup.ImageSource, image, source)
+}
+
+func (s *Sqlite) ReplaceAlbumImageLookup(ctx context.Context, id int32, lookup *db.AlbumImageLookup, image uuid.UUID, source string) (bool, error) {
+	return s.replaceImageLookup(ctx, "releases", "r", albumImageSnapshot, id, lookup.Snapshot, lookup.Image, lookup.ImageSource, image, source)
+}
+
+func (s *Sqlite) replaceImageLookup(ctx context.Context, table, alias, metadata string, id int32, snapshot string, oldImage *uuid.UUID, oldSource string, image uuid.UUID, source string) (bool, error) {
+	if id <= 0 || snapshot == "" || image == uuid.Nil || source == "" || source == catalog.ImageSourceUnavailable {
+		return false, errors.New("replaceImageLookup: invalid lookup result")
+	}
+	query := fmt.Sprintf(`UPDATE %s AS %s SET image = ?, image_source = ?
+		WHERE id = ? AND image IS ? AND COALESCE(image_source, '') = ? AND %s = ?`, table, alias, metadata)
+	result, err := s.db.ExecContext(ctx, query, image.String(), source, id, nullableUUID(oldImage), oldSource, snapshot)
+	if err != nil {
+		return false, fmt.Errorf("replaceImageLookup(%s): %w", table, err)
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("replaceImageLookup(%s): rows affected: %w", table, err)
+	}
+	return count == 1, nil
+}
+
 func (s *Sqlite) saveImageLookup(ctx context.Context, table, alias, metadata string, id int32, snapshot string, image uuid.UUID, source string) (bool, error) {
 	if id <= 0 || snapshot == "" || (image == uuid.Nil && source != catalog.ImageSourceUnavailable) ||
 		(image != uuid.Nil && (source == "" || source == catalog.ImageSourceUnavailable)) {
