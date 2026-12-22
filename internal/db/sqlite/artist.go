@@ -102,7 +102,7 @@ func (s *Sqlite) GetArtist(ctx context.Context, opts db.GetArtistOpts) (*models.
 		MbzID:        parseNullableUUID(mbzID),
 		Name:         name.String,
 		Aliases:      aliases,
-		Image:        catalog.BuildImageList(parseNullableUUID(image)),
+		Image:        catalog.BuildArtistImageList(opts.ID, parseNullableUUID(image), imageSrc.String),
 		ListenCount:  listenCount,
 		TimeListened: timeListened,
 		FirstListen:  firstListenUnix,
@@ -142,10 +142,16 @@ func (s *Sqlite) SaveArtist(ctx context.Context, opts db.SaveArtistOpts) (*model
 		return nil, fmt.Errorf("SaveArtist: commit: %w", err)
 	}
 
+	var imgPtr *uuid.UUID
+	if opts.Image != uuid.Nil {
+		u := opts.Image
+		imgPtr = &u
+	}
 	artist := &models.Artist{
 		ID:      id,
 		Name:    opts.Name,
 		Aliases: []string{opts.Name},
+		Image:   catalog.BuildArtistImageList(id, imgPtr, opts.ImageSrc),
 	}
 	if opts.MusicBrainzID != uuid.Nil {
 		u := opts.MusicBrainzID
@@ -183,15 +189,25 @@ func (s *Sqlite) SaveArtistAliases(ctx context.Context, id int32, aliases []stri
 	rows.Close()
 
 	utils.Unique(&aliases)
+	inserted := false
 	for _, alias := range aliases {
 		alias = strings.TrimSpace(alias)
 		if alias == "" {
 			return errors.New("SaveArtistAliases: aliases cannot be blank")
 		}
-		if _, err := tx.ExecContext(ctx,
+		res, err := tx.ExecContext(ctx,
 			`INSERT OR IGNORE INTO artist_aliases (artist_id, alias, source, is_primary) VALUES (?,?,?,0)`,
-			id, alias, source); err != nil {
+			id, alias, source)
+		if err != nil {
 			return fmt.Errorf("SaveArtistAliases: insert: %w", err)
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			inserted = true
+		}
+	}
+	if inserted {
+		if err := resetUnavailableImageTx(ctx, tx, "artists", id); err != nil {
+			return fmt.Errorf("SaveArtistAliases: %w", err)
 		}
 	}
 	return tx.Commit()
@@ -212,6 +228,9 @@ func (s *Sqlite) UpdateArtist(ctx context.Context, opts db.UpdateArtistOpts) err
 			`UPDATE artists SET musicbrainz_id = ? WHERE id = ?`,
 			opts.MusicBrainzID.String(), opts.ID); err != nil {
 			return fmt.Errorf("UpdateArtist: mbzid: %w", err)
+		}
+		if err := resetUnavailableImageTx(ctx, tx, "artists", opts.ID); err != nil {
+			return fmt.Errorf("UpdateArtist: %w", err)
 		}
 	}
 	if opts.Image != uuid.Nil {
@@ -306,12 +325,15 @@ func (s *Sqlite) SetPrimaryArtistAlias(ctx context.Context, id int32, alias stri
 			return fmt.Errorf("SetPrimaryArtistAlias: clear old: %w", err)
 		}
 	}
+	if err := resetUnavailableImageTx(ctx, tx, "artists", id); err != nil {
+		return fmt.Errorf("SetPrimaryArtistAlias: %w", err)
+	}
 	return tx.Commit()
 }
 
 func (s *Sqlite) GetArtistsForAlbum(ctx context.Context, id int32) ([]*models.Artist, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT a.id, awn.name, a.musicbrainz_id, a.image, ar.is_primary
+		SELECT a.id, awn.name, a.musicbrainz_id, a.image, a.image_source, ar.is_primary
 		FROM artist_releases ar
 		JOIN artists_with_name awn ON awn.id = ar.artist_id
 		JOIN artists a ON a.id = ar.artist_id
@@ -325,13 +347,13 @@ func (s *Sqlite) GetArtistsForAlbum(ctx context.Context, id int32) ([]*models.Ar
 	var artists []*models.Artist
 	for rows.Next() {
 		var a models.Artist
-		var mbzID, image sql.NullString
+		var mbzID, image, imageSrc sql.NullString
 		var isPrimary int
-		if err := rows.Scan(&a.ID, &a.Name, &mbzID, &image, &isPrimary); err != nil {
+		if err := rows.Scan(&a.ID, &a.Name, &mbzID, &image, &imageSrc, &isPrimary); err != nil {
 			return nil, err
 		}
 		a.MbzID = parseNullableUUID(mbzID)
-		a.Image = catalog.BuildImageList(parseNullableUUID(image))
+		a.Image = catalog.BuildArtistImageList(a.ID, parseNullableUUID(image), imageSrc.String)
 		a.IsPrimary = isPrimary == 1
 		artists = append(artists, &a)
 	}
@@ -340,7 +362,7 @@ func (s *Sqlite) GetArtistsForAlbum(ctx context.Context, id int32) ([]*models.Ar
 
 func (s *Sqlite) GetArtistsForTrack(ctx context.Context, id int32) ([]*models.Artist, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT a.id, awn.name, a.musicbrainz_id, a.image, at2.is_primary
+		SELECT a.id, awn.name, a.musicbrainz_id, a.image, a.image_source, at2.is_primary
 		FROM artist_tracks at2
 		JOIN artists_with_name awn ON awn.id = at2.artist_id
 		JOIN artists a ON a.id = at2.artist_id
@@ -354,13 +376,13 @@ func (s *Sqlite) GetArtistsForTrack(ctx context.Context, id int32) ([]*models.Ar
 	var artists []*models.Artist
 	for rows.Next() {
 		var a models.Artist
-		var mbzID, image sql.NullString
+		var mbzID, image, imageSrc sql.NullString
 		var isPrimary int
-		if err := rows.Scan(&a.ID, &a.Name, &mbzID, &image, &isPrimary); err != nil {
+		if err := rows.Scan(&a.ID, &a.Name, &mbzID, &image, &imageSrc, &isPrimary); err != nil {
 			return nil, err
 		}
 		a.MbzID = parseNullableUUID(mbzID)
-		a.Image = catalog.BuildImageList(parseNullableUUID(image))
+		a.Image = catalog.BuildArtistImageList(a.ID, parseNullableUUID(image), imageSrc.String)
 		a.IsPrimary = isPrimary == 1
 		artists = append(artists, &a)
 	}
@@ -392,7 +414,7 @@ func (s *Sqlite) GetTopArtistsPaginated(ctx context.Context, opts db.GetItemsOpt
 			ORDER BY listen_count DESC, artist_id
 			LIMIT ? OFFSET ?
 		)
-		SELECT r.artist_id, awn.name, a.musicbrainz_id, a.image, r.listen_count, r.rank, r.total_count
+		SELECT r.artist_id, awn.name, a.musicbrainz_id, a.image, a.image_source, r.listen_count, r.rank, r.total_count
 		FROM RankedArtists r
 		JOIN artists a ON a.id = r.artist_id
 		JOIN artists_with_name awn ON awn.id = r.artist_id
@@ -410,16 +432,16 @@ func (s *Sqlite) GetTopArtistsPaginated(ctx context.Context, opts db.GetItemsOpt
 
 	for rows.Next() {
 		var a models.Artist
-		var mbzID, image sql.NullString
+		var mbzID, image, imageSrc sql.NullString
 		var item db.RankedItem[*models.Artist]
 
 		// Scan totalCount alongside the row data
-		if err := rows.Scan(&a.ID, &a.Name, &mbzID, &image, &a.ListenCount, &item.Rank, &totalCount); err != nil {
+		if err := rows.Scan(&a.ID, &a.Name, &mbzID, &image, &imageSrc, &a.ListenCount, &item.Rank, &totalCount); err != nil {
 			return nil, err
 		}
 
 		a.MbzID = parseNullableUUID(mbzID)
-		a.Image = catalog.BuildImageList(parseNullableUUID(image))
+		a.Image = catalog.BuildArtistImageList(a.ID, parseNullableUUID(image), imageSrc.String)
 		item.Item = &a
 		artists = append(artists, item)
 	}
@@ -437,29 +459,8 @@ func (s *Sqlite) GetTopArtistsPaginated(ctx context.Context, opts db.GetItemsOpt
 	}, nil
 }
 
-func (s *Sqlite) ArtistsWithoutImages(ctx context.Context, from int32) ([]*models.Artist, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, musicbrainz_id, image, image_source, name
-		FROM artists_with_name
-		WHERE image IS NULL AND id > ?
-		ORDER BY id ASC LIMIT 20`,
-		from)
-	if err != nil {
-		return nil, fmt.Errorf("ArtistsWithoutImages: %w", err)
-	}
-	defer rows.Close()
-	var artists []*models.Artist
-	for rows.Next() {
-		var a models.Artist
-		var mbzID, image, imageSrc sql.NullString
-		if err := rows.Scan(&a.ID, &mbzID, &image, &imageSrc, &a.Name); err != nil {
-			return nil, err
-		}
-		a.MbzID = parseNullableUUID(mbzID)
-		a.Image = catalog.BuildImageList(parseNullableUUID(image))
-		artists = append(artists, &a)
-	}
-	return artists, rows.Err()
+func (s *Sqlite) MarkArtistImageUnavailable(ctx context.Context, id int32) error {
+	return s.markImageUnavailable(ctx, "artists", id)
 }
 
 func (s *Sqlite) SetPrimaryAlbumArtist(ctx context.Context, id int32, artistId int32, value bool) error {
@@ -491,6 +492,11 @@ func (s *Sqlite) SetPrimaryAlbumArtist(ctx context.Context, id int32, artistId i
 			`UPDATE artist_releases SET is_primary = 0 WHERE artist_id = ? AND release_id = ?`,
 			primary, id); err != nil {
 			return fmt.Errorf("SetPrimaryAlbumArtist: clear old: %w", err)
+		}
+	}
+	if (value && primary != artistId) || (!value && primary == artistId) {
+		if err := resetUnavailableImageTx(ctx, tx, "releases", id); err != nil {
+			return fmt.Errorf("SetPrimaryAlbumArtist: %w", err)
 		}
 	}
 	return tx.Commit()
@@ -602,6 +608,9 @@ func (s *Sqlite) MergeArtists(ctx context.Context, fromId, toId int32, replaceIm
 	}
 	if err := cleanOrphanedEntries(ctx, tx); err != nil {
 		return fmt.Errorf("MergeArtists: clean: %w", err)
+	}
+	if err := resetUnavailableImageTx(ctx, tx, "artists", toId); err != nil {
+		return fmt.Errorf("MergeArtists: %w", err)
 	}
 	return tx.Commit()
 }

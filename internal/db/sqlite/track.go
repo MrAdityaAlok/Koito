@@ -43,13 +43,13 @@ func (s *Sqlite) GetTrack(ctx context.Context, opts db.GetTrackOpts) (*models.Tr
 
 func (s *Sqlite) getTrackByID(ctx context.Context, id int32) (*models.Track, error) {
 	var track models.Track
-	var mbzID, image sql.NullString
+	var mbzID, image, imageSrc sql.NullString
 	err := s.db.QueryRowContext(ctx, `
-		SELECT t.id, t.musicbrainz_id, t.duration, t.release_id, t.title, r.image
+		SELECT t.id, t.musicbrainz_id, t.duration, t.release_id, t.title, r.image, r.image_source
 		FROM tracks_with_title t
 		JOIN releases r ON t.release_id = r.id
 		WHERE t.id = ? LIMIT 1`, id).
-		Scan(&track.ID, &mbzID, &track.Duration, &track.AlbumID, &track.Title, &image)
+		Scan(&track.ID, &mbzID, &track.Duration, &track.AlbumID, &track.Title, &image, &imageSrc)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("getTrackByID: %w", db.ErrNotFound)
 	}
@@ -57,7 +57,7 @@ func (s *Sqlite) getTrackByID(ctx context.Context, id int32) (*models.Track, err
 		return nil, fmt.Errorf("getTrackByID: %w", err)
 	}
 	track.MbzID = parseNullableUUID(mbzID)
-	track.Image = catalog.BuildImageList(parseNullableUUID(image))
+	track.Image = catalog.BuildAlbumImageList(track.AlbumID, parseNullableUUID(image), imageSrc.String)
 
 	artists, err := s.artistsForTrack(ctx, id)
 	if err != nil {
@@ -452,7 +452,7 @@ func (s *Sqlite) GetTopTracksPaginated(ctx context.Context, opts db.GetItemsOpts
 				ORDER BY listen_count DESC, track_id
 				LIMIT ? OFFSET ?
 			)
-			SELECT r.track_id, twt.title, twt.musicbrainz_id, twt.release_id, rls.image, r.listen_count, r.rank, r.total_count
+			SELECT r.track_id, twt.title, twt.musicbrainz_id, twt.release_id, rls.image, rls.image_source, r.listen_count, r.rank, r.total_count
 			FROM RankedTracks r
 			JOIN tracks_with_title twt ON twt.id = r.track_id
 			JOIN releases rls ON twt.release_id = rls.id
@@ -477,7 +477,7 @@ func (s *Sqlite) GetTopTracksPaginated(ctx context.Context, opts db.GetItemsOpts
 				ORDER BY listen_count DESC, track_id
 				LIMIT ? OFFSET ?
 			)
-			SELECT r.track_id, twt.title, twt.musicbrainz_id, twt.release_id, rls.image, r.listen_count, r.rank, r.total_count
+			SELECT r.track_id, twt.title, twt.musicbrainz_id, twt.release_id, rls.image, rls.image_source, r.listen_count, r.rank, r.total_count
 			FROM RankedTracks r
 			JOIN tracks_with_title twt ON twt.id = r.track_id
 			JOIN releases rls ON twt.release_id = rls.id
@@ -501,7 +501,7 @@ func (s *Sqlite) GetTopTracksPaginated(ctx context.Context, opts db.GetItemsOpts
 				ORDER BY listen_count DESC, track_id
 				LIMIT ? OFFSET ?
 			)
-			SELECT r.track_id, twt.title, twt.musicbrainz_id, twt.release_id, rls.image, r.listen_count, r.rank, r.total_count
+			SELECT r.track_id, twt.title, twt.musicbrainz_id, twt.release_id, rls.image, rls.image_source, r.listen_count, r.rank, r.total_count
 			FROM RankedTracks r
 			JOIN tracks_with_title twt ON twt.id = r.track_id
 			JOIN releases rls ON twt.release_id = rls.id
@@ -522,16 +522,16 @@ func (s *Sqlite) GetTopTracksPaginated(ctx context.Context, opts db.GetItemsOpts
 	// Single iteration loop
 	for rows.Next() {
 		var t models.Track
-		var mbzID, image sql.NullString
+		var mbzID, image, imageSrc sql.NullString
 		var item db.RankedItem[*models.Track]
 
 		// Scan totalCount directly alongside the row data
-		if err := rows.Scan(&t.ID, &t.Title, &mbzID, &t.AlbumID, &image, &t.ListenCount, &item.Rank, &totalCount); err != nil {
+		if err := rows.Scan(&t.ID, &t.Title, &mbzID, &t.AlbumID, &image, &imageSrc, &t.ListenCount, &item.Rank, &totalCount); err != nil {
 			return nil, err
 		}
 
 		t.MbzID = parseNullableUUID(mbzID)
-		t.Image = catalog.BuildImageList(parseNullableUUID(image))
+		t.Image = catalog.BuildAlbumImageList(t.AlbumID, parseNullableUUID(image), imageSrc.String)
 
 		// N+1 Query (acceptable if volume is low, otherwise consider batching)
 		t.Artists, err = s.artistsForTrack(ctx, t.ID)
@@ -627,7 +627,7 @@ func (s *Sqlite) CountNewTracks(ctx context.Context, timeframe db.Timeframe) (in
 
 func (s *Sqlite) SearchTracks(ctx context.Context, q string) ([]*models.Track, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT DISTINCT t.id, t.title, t.musicbrainz_id, t.release_id, r.image
+		SELECT DISTINCT t.id, t.title, t.musicbrainz_id, t.release_id, r.image, r.image_source
 		FROM track_aliases ta
 		JOIN tracks_with_title t ON ta.track_id = t.id
 		JOIN releases r ON t.release_id = r.id
@@ -649,12 +649,12 @@ func (s *Sqlite) SearchTracks(ctx context.Context, q string) ([]*models.Track, e
 
 	for rows.Next() {
 		var t models.Track
-		var mbzID, image sql.NullString
-		if err := rows.Scan(&t.ID, &t.Title, &mbzID, &t.AlbumID, &image); err != nil {
+		var mbzID, image, imageSrc sql.NullString
+		if err := rows.Scan(&t.ID, &t.Title, &mbzID, &t.AlbumID, &image, &imageSrc); err != nil {
 			return nil, err
 		}
 		t.MbzID = parseNullableUUID(mbzID)
-		t.Image = catalog.BuildImageList(parseNullableUUID(image))
+		t.Image = catalog.BuildAlbumImageList(t.AlbumID, parseNullableUUID(image), imageSrc.String)
 		score := fuzzyScore(q, t.Title)
 		if prev, ok := seen[t.ID]; !ok || score > prev {
 			seen[t.ID] = score

@@ -164,11 +164,11 @@ func (s *Sqlite) GetListensPaginated(ctx context.Context, opts db.GetItemsOpts) 
 		if err != nil {
 			return nil, err
 		}
-		imgid, err := s.imageForTrack(ctx, l.Track.ID)
+		albumID, imgid, imageSrc, err := s.imageForTrack(ctx, l.Track.ID)
 		if err != nil {
 			return nil, err
 		}
-		l.Track.Image = catalog.BuildImageList(imgid)
+		l.Track.Image = catalog.BuildAlbumImageList(albumID, imgid, imageSrc)
 		listens = append(listens, l)
 	}
 
@@ -181,23 +181,24 @@ func (s *Sqlite) GetListensPaginated(ctx context.Context, opts db.GetItemsOpts) 
 	}, nil
 }
 
-func (s *Sqlite) imageForTrack(ctx context.Context, trackId int32) (*uuid.UUID, error) {
+func (s *Sqlite) imageForTrack(ctx context.Context, trackId int32) (int32, *uuid.UUID, string, error) {
 	row := s.db.QueryRowContext(ctx, `
-		SELECT r.image
+		SELECT r.id, r.image, r.image_source
 		FROM releases r
 		JOIN tracks t ON r.id = t.release_id
-		WHERE t.id = ? AND r.image IS NOT NULL`,
+		WHERE t.id = ?`,
 		trackId,
 	)
-	var imageid *uuid.UUID
-	err := row.Scan(&imageid)
+	var albumID int32
+	var image, imageSrc sql.NullString
+	err := row.Scan(&albumID, &image, &imageSrc)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
+		return 0, nil, "", nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("imageForTrack: %w", err)
+		return 0, nil, "", fmt.Errorf("imageForTrack: %w", err)
 	}
-	return imageid, nil
+	return albumID, parseNullableUUID(image), imageSrc.String, nil
 }
 
 func (s *Sqlite) GetFirstListenUnix(ctx context.Context) (int64, error) {

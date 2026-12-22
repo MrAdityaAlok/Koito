@@ -27,7 +27,9 @@ type ArtistStore interface {
 	SearchArtists(ctx context.Context, q string) ([]*models.Artist, error)
 	CountArtists(ctx context.Context, timeframe Timeframe) (int64, error)
 	CountNewArtists(ctx context.Context, timeframe Timeframe) (int64, error)
-	ArtistsWithoutImages(ctx context.Context, from int32) ([]*models.Artist, error)
+	// MarkArtistImageUnavailable records image_source='NA' when image IS NULL so no future
+	// lookup runs until artist metadata changes.
+	MarkArtistImageUnavailable(ctx context.Context, id int32) error
 }
 
 type AlbumStore interface {
@@ -46,12 +48,15 @@ type AlbumStore interface {
 	SearchAlbums(ctx context.Context, q string) ([]*models.Album, error)
 	CountAlbums(ctx context.Context, timeframe Timeframe) (int64, error)
 	CountNewAlbums(ctx context.Context, timeframe Timeframe) (int64, error)
-	AlbumsWithoutImages(ctx context.Context, from int32) ([]*models.Album, error)
+	// MarkAlbumImageUnavailable records image_source='NA' when image IS NULL so no future
+	// lookup runs until album metadata changes.
+	MarkAlbumImageUnavailable(ctx context.Context, id int32) error
 }
 
 type TrackStore interface {
 	GetTrack(ctx context.Context, opts GetTrackOpts) (*models.Track, error)
 	GetTracksWithNoDurationButHaveMbzID(ctx context.Context, from int32) ([]*models.Track, error)
+	MarkTrackDurationFetchAttempted(ctx context.Context, id int32, attemptedAt int64) error
 	GetTopTracksPaginated(ctx context.Context, opts GetItemsOpts) (*PaginatedResponse[RankedItem[*models.Track]], error)
 	GetAllTrackAliases(ctx context.Context, id int32) ([]models.Alias, error)
 	SaveTrack(ctx context.Context, opts SaveTrackOpts) (*models.Track, error)
@@ -100,6 +105,11 @@ type UserStore interface {
 	CountUsers(ctx context.Context) (int64, error)
 }
 
+// ImageStore exposes image lookup queries.
+// Image state contract on artists/releases:
+//   - image IS NOT NULL: resolved (image_source holds a URL or "User Upload")
+//   - image IS NULL AND image_source IS NULL: pending/retryable
+//   - image IS NULL AND image_source = 'NA': permanently unavailable until metadata changes
 type ImageStore interface {
 	ImageHasAssociation(ctx context.Context, image uuid.UUID) (bool, error)
 	GetImageSource(ctx context.Context, image uuid.UUID) (string, error)

@@ -39,7 +39,7 @@ func sliceTopN[T any](candidates []T, scoreOf func(T) float64, n int) []T {
 
 func (s *Sqlite) SearchArtists(ctx context.Context, q string) ([]*models.Artist, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT DISTINCT a.id, awn.name, a.musicbrainz_id, a.image
+		SELECT DISTINCT a.id, awn.name, a.musicbrainz_id, a.image, a.image_source
 		FROM artist_aliases aa
 		JOIN artists_with_name awn ON aa.artist_id = awn.id
 		JOIN artists a ON a.id = awn.id
@@ -61,12 +61,12 @@ func (s *Sqlite) SearchArtists(ctx context.Context, q string) ([]*models.Artist,
 
 	for rows.Next() {
 		var a models.Artist
-		var mbzID, image sql.NullString
-		if err := rows.Scan(&a.ID, &a.Name, &mbzID, &image); err != nil {
+		var mbzID, image, imageSrc sql.NullString
+		if err := rows.Scan(&a.ID, &a.Name, &mbzID, &image, &imageSrc); err != nil {
 			return nil, err
 		}
 		a.MbzID = parseNullableUUID(mbzID)
-		a.Image = catalog.BuildImageList(parseNullableUUID(image))
+		a.Image = catalog.BuildArtistImageList(a.ID, parseNullableUUID(image), imageSrc.String)
 		score := fuzzyScore(q, a.Name)
 		if prev, ok := seen[a.ID]; !ok || score > prev {
 			seen[a.ID] = score
@@ -87,7 +87,7 @@ func (s *Sqlite) SearchArtists(ctx context.Context, q string) ([]*models.Artist,
 
 func (s *Sqlite) SearchAlbums(ctx context.Context, q string) ([]*models.Album, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT DISTINCT r.id, r.title, r.musicbrainz_id, r.image, r.various_artists
+		SELECT DISTINCT r.id, r.title, r.musicbrainz_id, r.image, r.image_source, r.various_artists
 		FROM release_aliases ra
 		JOIN releases_with_title r ON ra.release_id = r.id
 		WHERE ra.alias LIKE ? OR ra.alias LIKE ?
@@ -108,13 +108,13 @@ func (s *Sqlite) SearchAlbums(ctx context.Context, q string) ([]*models.Album, e
 
 	for rows.Next() {
 		var a models.Album
-		var mbzID, image sql.NullString
+		var mbzID, image, imageSrc sql.NullString
 		var variousArtists int
-		if err := rows.Scan(&a.ID, &a.Title, &mbzID, &image, &variousArtists); err != nil {
+		if err := rows.Scan(&a.ID, &a.Title, &mbzID, &image, &imageSrc, &variousArtists); err != nil {
 			return nil, err
 		}
 		a.MbzID = parseNullableUUID(mbzID)
-		a.Image = catalog.BuildImageList(parseNullableUUID(image))
+		a.Image = catalog.BuildAlbumImageList(a.ID, parseNullableUUID(image), imageSrc.String)
 		a.VariousArtists = variousArtists == 1
 		score := fuzzyScore(q, a.Title)
 		if prev, ok := seen[a.ID]; !ok || score > prev {

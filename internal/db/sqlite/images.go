@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/gabehf/koito/internal/catalog"
+	"github.com/gabehf/koito/internal/db"
 	"github.com/google/uuid"
 )
 
@@ -23,6 +25,8 @@ func (s *Sqlite) ImageHasAssociation(ctx context.Context, image uuid.UUID) (bool
 	return exists == 1, nil
 }
 
+// GetImageSource returns the downloadable URL for image.
+// Returns db.ErrNotFound when no row matches or image_source is NULL, empty, "NA", or "User Upload".
 func (s *Sqlite) GetImageSource(ctx context.Context, image uuid.UUID) (string, error) {
 	var src sql.NullString
 	err := s.db.QueryRowContext(ctx, `
@@ -32,49 +36,64 @@ func (s *Sqlite) GetImageSource(ctx context.Context, image uuid.UUID) (string, e
 		LIMIT 1`,
 		image.String(), image.String()).Scan(&src)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
+		return "", db.ErrNotFound
 	}
 	if err != nil {
 		return "", fmt.Errorf("GetImageSource: %w", err)
 	}
+	if !src.Valid || src.String == "" ||
+		src.String == catalog.ImageSourceUnavailable ||
+		src.String == catalog.ImageSourceUserUpload {
+		return "", db.ErrNotFound
+	}
 	return src.String, nil
+}
+
+// markImageUnavailable sets image_source='NA' only when image IS NULL so resolved images are never overwritten.
+func (s *Sqlite) markImageUnavailable(ctx context.Context, table string, id int32) error {
+	query := fmt.Sprintf(`UPDATE %s SET image_source = ? WHERE id = ? AND image IS NULL`, table)
+	if _, err := s.db.ExecContext(ctx, query, catalog.ImageSourceUnavailable, id); err != nil {
+		return fmt.Errorf("markImageUnavailable(%s): %w", table, err)
+	}
+	return nil
+}
+
+// resetUnavailableImageTx flips image_source from 'NA' back to NULL (retryable) inside tx
+// after metadata changes that could yield a match. Resolved and user-uploaded images are untouched.
+func resetUnavailableImageTx(ctx context.Context, tx *sql.Tx, table string, id int32) error {
+	query := fmt.Sprintf(`UPDATE %s SET image_source = NULL WHERE id = ? AND image IS NULL AND image_source = ?`, table)
+	if _, err := tx.ExecContext(ctx, query, id, catalog.ImageSourceUnavailable); err != nil {
+		return fmt.Errorf("resetUnavailableImageTx(%s): %w", table, err)
+	}
+	return nil
 }
 
 func (s *Sqlite) GetUserUploadedImageIDs(ctx context.Context) ([]uuid.UUID, error) {
 	ret := make([]uuid.UUID, 0)
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT image FROM artists WHERE image_source = 'User Upload' AND image IS NOT NULL`)
-	if err != nil {
-		return nil, fmt.Errorf("GetUserUploadedImageIDs: %w", err)
-	}
-	for rows.Next() {
-		var imgidstr string
-		err := rows.Scan(&imgidstr)
+	for _, table := range []string{"artists", "releases"} {
+		query := fmt.Sprintf(`SELECT image FROM %s WHERE image_source = ? AND image IS NOT NULL`, table)
+		rows, err := s.db.QueryContext(ctx, query, catalog.ImageSourceUserUpload)
 		if err != nil {
-			return nil, fmt.Errorf("GetUserUploadedImageIDs: rows.Scan: %w", err)
+			return nil, fmt.Errorf("GetUserUploadedImageIDs(%s): %w", table, err)
 		}
-		imgid, err := uuid.Parse(imgidstr)
-		if err != nil {
-			return nil, fmt.Errorf("GetUserUploadedImageIDs: uuid.Parse: %w", err)
+		for rows.Next() {
+			var imgidstr string
+			if err := rows.Scan(&imgidstr); err != nil {
+				rows.Close()
+				return nil, fmt.Errorf("GetUserUploadedImageIDs: rows.Scan: %w", err)
+			}
+			imgid, err := uuid.Parse(imgidstr)
+			if err != nil {
+				rows.Close()
+				return nil, fmt.Errorf("GetUserUploadedImageIDs: uuid.Parse: %w", err)
+			}
+			ret = append(ret, imgid)
 		}
-		ret = append(ret, imgid)
-	}
-	rows, err = s.db.QueryContext(ctx, `
-		SELECT image FROM releases WHERE image_source = 'User Upload' AND image IS NOT NULL`)
-	if err != nil {
-		return nil, fmt.Errorf("GetUserUploadedImageIDs: %w", err)
-	}
-	for rows.Next() {
-		var imgidstr string
-		err := rows.Scan(&imgidstr)
-		if err != nil {
-			return nil, fmt.Errorf("GetUserUploadedImageIDs: rows.Scan: %w", err)
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("GetUserUploadedImageIDs(%s): %w", table, err)
 		}
-		imgid, err := uuid.Parse(imgidstr)
-		if err != nil {
-			return nil, fmt.Errorf("GetUserUploadedImageIDs: uuid.Parse: %w", err)
-		}
-		ret = append(ret, imgid)
+		rows.Close()
 	}
 	return ret, nil
 }
