@@ -75,11 +75,11 @@ func ArtistImageHandler(store interface {
 	db.ImageStore
 }, jobs *ImageQueue) http.HandlerFunc {
 	return entityImageHandler("artist", jobs, func(ctx context.Context, id int32) (models.ImageList, error) {
-		artist, err := store.GetArtist(ctx, db.GetArtistOpts{ID: id})
+		state, err := store.GetArtistImageState(ctx, id)
 		if err != nil {
 			return models.ImageList{}, err
 		}
-		return artist.Image, nil
+		return catalog.BuildArtistImageList(id, state.Image, state.Source), nil
 	}, func(ctx context.Context, id int32) (uuid.UUID, string, error) {
 		return catalog.EnsureArtistImage(ctx, store, id)
 	}, store)
@@ -91,11 +91,11 @@ func AlbumImageHandler(store interface {
 	db.ImageStore
 }, jobs *ImageQueue) http.HandlerFunc {
 	return entityImageHandler("album", jobs, func(ctx context.Context, id int32) (models.ImageList, error) {
-		album, err := store.GetAlbum(ctx, db.GetAlbumOpts{ID: id})
+		state, err := store.GetAlbumImageState(ctx, id)
 		if err != nil {
 			return models.ImageList{}, err
 		}
-		return album.Image, nil
+		return catalog.BuildAlbumImageList(id, state.Image, state.Source), nil
 	}, func(ctx context.Context, id int32) (uuid.UUID, string, error) {
 		return catalog.EnsureAlbumImage(ctx, store, id)
 	}, store)

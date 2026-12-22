@@ -71,10 +71,6 @@ func ParseImageIDFromURL(link string) *uuid.UUID {
 	return &parsed
 }
 
-func isPlaceholderURL(link string) bool {
-	return strings.HasPrefix(link, "/image/placeholder/")
-}
-
 // fetchAndCache enforces the single invariant: never return a non-nil image UUID unless download succeeded.
 // Definitive misses return ImageSourceUnavailable ("NA"); transient errors leave image_source empty (NULL).
 func fetchAndCache(ctx context.Context, skip bool, entity string, fetchFn func(context.Context) (string, error)) (uuid.UUID, string, error) {
@@ -128,37 +124,36 @@ func FetchAndCacheAlbumImage(ctx context.Context, skip bool, opts images.AlbumIm
 // EnsureArtistImage lazily resolves a pending artist image. It re-reads DB state first so
 // concurrent/stale callers never re-fetch an already resolved or unavailable artist.
 func EnsureArtistImage(ctx context.Context, store db.ArtistStore, artistID int32) (uuid.UUID, string, error) {
-	artist, err := store.GetArtist(ctx, db.GetArtistOpts{ID: artistID})
+	artist, err := store.GetArtistImageLookup(ctx, artistID)
 	if err != nil {
 		return uuid.Nil, "", err
 	}
-	if id := ParseImageIDFromURL(artist.Image.Small); id != nil {
-		return *id, "", nil
+	if artist.Image != nil && *artist.Image != uuid.Nil {
+		return *artist.Image, "", nil
 	}
-	if isPlaceholderURL(artist.Image.Small) {
+	if artist.ImageSource == ImageSourceUnavailable {
 		return uuid.Nil, ImageSourceUnavailable, images.ErrNotFound
 	}
 
-	aliases := []string{artist.Name}
-	if aliasRows, err := store.GetAllArtistAliases(ctx, artist.ID); err == nil && len(aliasRows) > 0 {
-		aliases = utils.FlattenAliases(aliasRows)
-	}
-
 	imgID, imgSrc, fetchErr := FetchAndCacheArtistImage(ctx, false, images.ArtistImageOpts{
-		Aliases: aliases,
-		MBID:    artist.MbzID,
+		Aliases: artist.Aliases,
+		MBID:    artist.MBID,
 	})
 	if imgID != uuid.Nil {
 		if err := storeFetchedImage(ctx, imgID, imgSrc, func(ctx context.Context, image uuid.UUID, source string) (bool, error) {
-			return store.SetArtistImageIfPending(ctx, artist.ID, image, source)
+			return store.SaveArtistImageLookup(ctx, artistID, artist.Snapshot, image, source)
 		}); err != nil {
 			return uuid.Nil, "", err
 		}
 		return imgID, imgSrc, nil
 	}
 	if imgSrc == ImageSourceUnavailable {
-		if err := store.MarkArtistImageUnavailable(ctx, artist.ID); err != nil {
+		saved, err := store.SaveArtistImageLookup(ctx, artistID, artist.Snapshot, uuid.Nil, imgSrc)
+		if err != nil {
 			return uuid.Nil, "", fmt.Errorf("mark artist image unavailable: %w", err)
+		}
+		if !saved {
+			return uuid.Nil, "", errors.New("artist image state or metadata changed during lookup")
 		}
 	}
 	return uuid.Nil, imgSrc, fetchErr
@@ -167,53 +162,49 @@ func EnsureArtistImage(ctx context.Context, store db.ArtistStore, artistID int32
 // EnsureAlbumImage lazily resolves a pending album image. It re-reads DB state first so
 // concurrent/stale callers never re-fetch an already resolved or unavailable album.
 func EnsureAlbumImage(ctx context.Context, store db.AlbumStore, albumID int32) (uuid.UUID, string, error) {
-	album, err := store.GetAlbum(ctx, db.GetAlbumOpts{ID: albumID})
+	album, err := store.GetAlbumImageLookup(ctx, albumID)
 	if err != nil {
 		return uuid.Nil, "", err
 	}
-	if id := ParseImageIDFromURL(album.Image.Small); id != nil {
-		return *id, "", nil
+	if album.Image != nil && *album.Image != uuid.Nil {
+		return *album.Image, "", nil
 	}
-	if isPlaceholderURL(album.Image.Small) {
+	if album.ImageSource == ImageSourceUnavailable {
 		return uuid.Nil, ImageSourceUnavailable, images.ErrNotFound
 	}
 
-	queryArtists := utils.FlattenSimpleArtistNames(album.Artists)
-	matchArtists := append([]string(nil), queryArtists...)
-	if aliasStore, ok := store.(interface {
-		GetAllArtistAliases(context.Context, int32) ([]models.Alias, error)
-	}); ok {
-		for _, a := range album.Artists {
-			if rows, err := aliasStore.GetAllArtistAliases(ctx, a.ID); err == nil {
-				matchArtists = append(matchArtists, utils.FlattenAliases(rows)...)
-			}
-		}
-		matchArtists = utils.UniqueIgnoringCase(matchArtists)
+	var queryArtists, matchArtists []string
+	for _, artist := range album.Artists {
+		queryArtists = append(queryArtists, artist.Name)
 	}
-
-	var albumAliases []string
-	if rows, err := store.GetAllAlbumAliases(ctx, album.ID); err == nil && len(rows) > 0 {
-		albumAliases = utils.FlattenAliases(rows)
+	matchArtists = append(matchArtists, queryArtists...)
+	for _, artist := range album.Artists {
+		matchArtists = append(matchArtists, artist.Aliases...)
 	}
+	matchArtists = utils.UniqueIgnoringCase(matchArtists)
 
 	imgID, imgSrc, fetchErr := FetchAndCacheAlbumImage(ctx, false, images.AlbumImageOpts{
 		Artists:      queryArtists,
 		MatchArtists: matchArtists,
 		Album:        album.Title,
-		AlbumAliases: albumAliases,
-		ReleaseMbzID: album.MbzID,
+		AlbumAliases: album.Aliases,
+		ReleaseMbzID: album.MBID,
 	})
 	if imgID != uuid.Nil {
 		if err := storeFetchedImage(ctx, imgID, imgSrc, func(ctx context.Context, image uuid.UUID, source string) (bool, error) {
-			return store.SetAlbumImageIfPending(ctx, album.ID, image, source)
+			return store.SaveAlbumImageLookup(ctx, albumID, album.Snapshot, image, source)
 		}); err != nil {
 			return uuid.Nil, "", err
 		}
 		return imgID, imgSrc, nil
 	}
 	if imgSrc == ImageSourceUnavailable {
-		if err := store.MarkAlbumImageUnavailable(ctx, album.ID); err != nil {
+		saved, err := store.SaveAlbumImageLookup(ctx, albumID, album.Snapshot, uuid.Nil, imgSrc)
+		if err != nil {
 			return uuid.Nil, "", fmt.Errorf("mark album image unavailable: %w", err)
+		}
+		if !saved {
+			return uuid.Nil, "", errors.New("album image state or metadata changed during lookup")
 		}
 	}
 	return uuid.Nil, imgSrc, fetchErr
@@ -225,7 +216,7 @@ func storeFetchedImage(ctx context.Context, image uuid.UUID, source string, save
 		return nil
 	}
 	if err == nil {
-		err = errors.New("image state changed during lookup")
+		err = errors.New("image state or metadata changed during lookup")
 	}
 	if cleanupErr := imagecache.DeleteImage(image); cleanupErr != nil {
 		return errors.Join(err, cleanupErr)

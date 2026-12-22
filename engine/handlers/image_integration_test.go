@@ -25,10 +25,10 @@ import (
 
 func TestLazyArtworkWithDeezer(t *testing.T) {
 	if scenario := os.Getenv("KOITO_TEST_DEEZER_CHILD"); scenario != "" {
-		testLazyArtworkWithDeezer(t, scenario == "upload")
+		testLazyArtworkWithDeezer(t, scenario)
 		return
 	}
-	for _, scenario := range []string{"fetch", "upload"} {
+	for _, scenario := range []string{"fetch", "upload", "metadata-miss", "metadata-image"} {
 		t.Run(scenario, func(t *testing.T) {
 			runLazyArtworkWithDeezer(t, scenario)
 		})
@@ -54,9 +54,13 @@ func runLazyArtworkWithDeezer(t *testing.T, scenario string) {
 			case <-r.Context().Done():
 				return
 			}
-			err := json.NewEncoder(w).Encode(images.DeezerAlbumResponse{Data: []images.DeezerAlbum{{
-				Title: "Album", Artist: images.DeezerAlbumArtist{Name: "Artist"}, CoverXL: "http://" + r.Host + "/cover",
-			}}})
+			result := images.DeezerAlbumResponse{}
+			if scenario != "metadata-miss" {
+				result.Data = []images.DeezerAlbum{{
+					Title: "Album", Artist: images.DeezerAlbumArtist{Name: "Artist"}, CoverXL: "http://" + r.Host + "/cover",
+				}}
+			}
+			err := json.NewEncoder(w).Encode(result)
 			if err != nil {
 				t.Error(err)
 			}
@@ -87,10 +91,12 @@ func runLazyArtworkWithDeezer(t *testing.T, scenario string) {
 	cmd.Env = append(os.Environ(), "KOITO_TEST_DEEZER_URL="+server.URL, "KOITO_TEST_DEEZER_CHILD="+scenario)
 	output, err := cmd.CombinedOutput()
 	require.NoError(t, err, "%s", output)
-	require.EqualValues(t, 1, searches.Load(), "duplicate requests should share one lookup")
+	if scenario != "metadata-miss" {
+		require.EqualValues(t, 1, searches.Load(), "duplicate requests should share one lookup")
+	}
 }
 
-func testLazyArtworkWithDeezer(t *testing.T, upload bool) {
+func testLazyArtworkWithDeezer(t *testing.T, scenario string) {
 	ctx := context.Background()
 	store, err := sqlite.NewInMemory()
 	require.NoError(t, err)
@@ -118,7 +124,7 @@ func testLazyArtworkWithDeezer(t *testing.T, upload bool) {
 	require.NoError(t, err)
 	require.NoError(t, resp.Body.Close())
 	var uploadID uuid.UUID
-	if upload {
+	if scenario == "upload" {
 		uploadID = uuid.New()
 		file, err := os.Open("../../test_assets/yuu.jpg")
 		require.NoError(t, err)
@@ -127,6 +133,8 @@ func testLazyArtworkWithDeezer(t *testing.T, upload bool) {
 		require.NoError(t, store.UpdateAlbum(ctx, db.UpdateAlbumOpts{
 			ID: album.ID, Image: uploadID, ImageSrc: catalog.ImageSourceUserUpload,
 		}))
+	} else if scenario == "metadata-miss" || scenario == "metadata-image" {
+		require.NoError(t, store.SaveAlbumAliases(ctx, album.ID, []string{"New album title"}, "Manual"))
 	}
 	resp, err = client.Post(os.Getenv("KOITO_TEST_DEEZER_URL")+"/release", "text/plain", nil)
 	require.NoError(t, err)
@@ -139,9 +147,18 @@ func testLazyArtworkWithDeezer(t *testing.T, upload bool) {
 			return false
 		}
 		current, err := store.GetAlbum(ctx, db.GetAlbumOpts{ID: album.ID})
-		return err == nil && catalog.ParseImageIDFromURL(current.Image.Small) != nil
+		if err != nil {
+			return false
+		}
+		if scenario == "metadata-miss" || scenario == "metadata-image" {
+			return current.Image.Small == path
+		}
+		return catalog.ParseImageIDFromURL(current.Image.Small) != nil
 	}, 5*time.Second, 10*time.Millisecond)
-	if upload {
+	if scenario == "metadata-miss" || scenario == "metadata-image" {
+		return
+	}
+	if scenario == "upload" {
 		current, err := store.GetAlbum(ctx, db.GetAlbumOpts{ID: album.ID})
 		require.NoError(t, err)
 		require.Equal(t, uploadID, *catalog.ParseImageIDFromURL(current.Image.Small))

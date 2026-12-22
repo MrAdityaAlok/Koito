@@ -9,6 +9,34 @@ import (
 
 type InformationSource string
 
+type ImageState struct {
+	Image  *uuid.UUID
+	Source string
+}
+
+type ArtistImageLookup struct {
+	Image       *uuid.UUID
+	ImageSource string
+	MBID        *uuid.UUID `json:"mbid"`
+	Aliases     []string   `json:"aliases"`
+	Snapshot    string
+}
+
+type AlbumImageArtist struct {
+	Name    string   `json:"name"`
+	Aliases []string `json:"aliases"`
+}
+
+type AlbumImageLookup struct {
+	Image       *uuid.UUID
+	ImageSource string
+	MBID        *uuid.UUID         `json:"mbid"`
+	Title       string             `json:"title"`
+	Aliases     []string           `json:"aliases"`
+	Artists     []AlbumImageArtist `json:"artists"`
+	Snapshot    string
+}
+
 const (
 	InformationSourceInferred     InformationSource = "Inferred"
 	InformationSourceMusicBrainz  InformationSource = "MusicBrainz"

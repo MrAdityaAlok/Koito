@@ -19,6 +19,9 @@ type ArtistStore interface {
 	SaveArtistAliases(ctx context.Context, id int32, aliases []string, source string) error
 	UpdateArtist(ctx context.Context, opts UpdateArtistOpts) error
 	SetArtistImageIfPending(ctx context.Context, id int32, image uuid.UUID, source string) (bool, error)
+	GetArtistImageState(ctx context.Context, id int32) (*ImageState, error)
+	GetArtistImageLookup(ctx context.Context, id int32) (*ArtistImageLookup, error)
+	SaveArtistImageLookup(ctx context.Context, id int32, snapshot string, image uuid.UUID, source string) (bool, error)
 	SetPrimaryArtistAlias(ctx context.Context, id int32, alias string) error
 	SetPrimaryAlbumArtist(ctx context.Context, id int32, artistId int32, value bool) error
 	SetPrimaryTrackArtist(ctx context.Context, id int32, artistId int32, value bool) error
@@ -42,6 +45,9 @@ type AlbumStore interface {
 	SaveAlbumAliases(ctx context.Context, id int32, aliases []string, source string) error
 	UpdateAlbum(ctx context.Context, opts UpdateAlbumOpts) error
 	SetAlbumImageIfPending(ctx context.Context, id int32, image uuid.UUID, source string) (bool, error)
+	GetAlbumImageState(ctx context.Context, id int32) (*ImageState, error)
+	GetAlbumImageLookup(ctx context.Context, id int32) (*AlbumImageLookup, error)
+	SaveAlbumImageLookup(ctx context.Context, id int32, snapshot string, image uuid.UUID, source string) (bool, error)
 	SetPrimaryAlbumAlias(ctx context.Context, id int32, alias string) error
 	AddArtistsToAlbum(ctx context.Context, opts AddArtistsToAlbumOpts) error
 	DeleteAlbum(ctx context.Context, id int32) error
