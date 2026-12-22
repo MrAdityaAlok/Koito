@@ -56,7 +56,6 @@ type AlbumStore interface {
 type TrackStore interface {
 	GetTrack(ctx context.Context, opts GetTrackOpts) (*models.Track, error)
 	GetTracksWithNoDurationButHaveMbzID(ctx context.Context, from int32) ([]*models.Track, error)
-	MarkTrackDurationFetchAttempted(ctx context.Context, id int32, attemptedAt int64) error
 	GetTopTracksPaginated(ctx context.Context, opts GetItemsOpts) (*PaginatedResponse[RankedItem[*models.Track]], error)
 	GetAllTrackAliases(ctx context.Context, id int32) ([]models.Alias, error)
 	SaveTrack(ctx context.Context, opts SaveTrackOpts) (*models.Track, error)

@@ -537,17 +537,17 @@ func (s *Sqlite) MarkAlbumImageUnavailable(ctx context.Context, id int32) error 
 }
 
 func (s *Sqlite) MergeAlbums(ctx context.Context, fromId, toId int32, replaceImage bool) error {
+	// fetch artists from fromId before opening tx so single-connection pools cannot deadlock
+	fromArtists, err := s.artistsForRelease(ctx, fromId)
+	if err != nil {
+		return fmt.Errorf("MergeAlbums: fetch from artists: %w", err)
+	}
+
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("MergeAlbums: BeginTx: %w", err)
 	}
 	defer tx.Rollback()
-
-	// fetch artists from fromId before moving tracks (for re-association)
-	fromArtists, err := s.artistsForRelease(ctx, fromId)
-	if err != nil {
-		return fmt.Errorf("MergeAlbums: fetch from artists: %w", err)
-	}
 
 	if replaceImage {
 		var image, imageSrc sql.NullString
